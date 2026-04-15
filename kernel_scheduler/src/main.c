@@ -8,7 +8,9 @@ char* KERNEL_MEMORY_PUERTO;
 char* KERNEL_SCHEDULER_PUERTO;
 
 int kernel_scheduler_server;
-int scheduler_cliente_memory;
+int scheduler_cliente_kernel_memory;
+int cpu_cliente;
+int io_cliente;
 
 void inicializar_kernel_scheduler(){
     logger = iniciar_logger("./kernel_scheduler.log", "kernel_scheduler", LOG_LEVEL_DEBUG);
@@ -31,13 +33,24 @@ int main(int argc, char* argv[]) {
     kernel_scheduler_server = iniciar_servidor(KERNEL_SCHEDULER_PUERTO, logger);
 
     //conectarse a kernel_memory
-    scheduler_cliente_memory = crear_conexion(KERNEL_MEMORY_IP, KERNEL_MEMORY_PUERTO);
+    scheduler_cliente_kernel_memory = crear_conexion(KERNEL_MEMORY_IP, KERNEL_MEMORY_PUERTO);
+
+    //esperar conexiones de los otros modulos
+    //conexion de CPU
+    cpu_cliente = esperar_cliente(kernel_scheduler_server, logger, "CPU conectado");
+
+    //conexion de IO
+    io_cliente = esperar_cliente(kernel_scheduler_server, logger, "IO conectado");
 
     saludar("kernel_scheduler");
 
     //terminar programa
-    liberar_conexion(scheduler_cliente_memory);
+    liberar_conexion(io_cliente);
+    liberar_conexion(cpu_cliente);
+    liberar_conexion(scheduler_cliente_kernel_memory);
     liberar_conexion(kernel_scheduler_server);
+
+    terminar_programa(logger, config);
 
     return 0;
 }
