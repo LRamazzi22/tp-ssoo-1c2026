@@ -27,7 +27,7 @@ int main(int argc, char* argv[]) {
     //IO
     pthread_t hilo_io;
     pthread_create(&hilo_io, NULL, (void*)atender_io, NULL);
-    pthread_join(hilo_cpu, NULL);
+    pthread_join(hilo_io, NULL);
 
     saludar("kernel_scheduler");
 
