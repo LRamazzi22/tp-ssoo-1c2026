@@ -1,29 +1,4 @@
-#include <utils/utils.h>
-
-t_config* config;
-t_log* logger;
-
-char* KERNEL_MEMORY_IP;
-char* KERNEL_MEMORY_PUERTO;
-char* KERNEL_SCHEDULER_PUERTO;
-
-int kernel_scheduler_server;
-int scheduler_cliente_kernel_memory;
-int cpu_cliente;
-int io_cliente;
-
-void inicializar_kernel_scheduler(){
-    logger = iniciar_logger("./kernel_scheduler.log", "kernel_scheduler", LOG_LEVEL_DEBUG);
-    inicializar_config_kernel_scheduler();
-}
-
-void inicializar_config_kernel_scheduler(){
-    config = iniciar_config("./kernel_scheduler.config");
-
-    KERNEL_MEMORY_IP = config_get_string_value(config, "KERNEL_MEMORY_IP");
-    KERNEL_MEMORY_PUERTO = config_get_string_value(config, "KERNEL_MEMORY_PUERTO");
-    KERNEL_SCHEDULER_PUERTO = config_get_string_value(config, "KERNEL_SCHEDULER_PUERTO");
-}
+#include "main.h"
 
 int main(int argc, char* argv[]) {
 
@@ -34,13 +9,25 @@ int main(int argc, char* argv[]) {
 
     //conectarse a kernel_memory
     scheduler_cliente_kernel_memory = crear_conexion(KERNEL_MEMORY_IP, KERNEL_MEMORY_PUERTO);
+    log_info(logger, "## Conectado a Kernel Memory");
 
     //esperar conexiones de los otros modulos
     //conexion de CPU
-    cpu_cliente = esperar_cliente(kernel_scheduler_server, logger, "CPU conectado");
+    cpu_cliente = esperar_cliente(kernel_scheduler_server, logger, "## CPU Conectada");
 
     //conexion de IO
-    io_cliente = esperar_cliente(kernel_scheduler_server, logger, "IO conectado");
+    io_cliente = esperar_cliente(kernel_scheduler_server, logger, "## IO Conectada");
+
+    //hilos para atender mensajes de los modulos
+    //CPU
+    pthread_t hilo_cpu;
+    pthread_create(&hilo_cpu, NULL, (void*)atender_cpu, NULL);
+    pthread_detach(hilo_cpu);
+
+    //IO
+    pthread_t hilo_io;
+    pthread_create(&hilo_io, NULL, (void*)atender_io, NULL);
+    pthread_join(hilo_cpu, NULL);
 
     saludar("kernel_scheduler");
 

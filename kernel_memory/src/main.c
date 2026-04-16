@@ -1,45 +1,46 @@
-#include <utils/utils.h>
-
-t_config* config;
-char* KERNEL_MEMORY_PUERTO;
-t_log* logger;
-
-int kernel_memory_server;
-int scheduler_cliente;
-int memory_stick_cliente;
-int swap_cliente;
-int cpu_cliente;
-
-void inicializar_kernel_memory(){
-    logger = iniciar_logger("./kernel_memory.log", "kernel_memory", LOG_LEVEL_DEBUG);
-    inicializar_config_kernel_memory();
-}
-
-void inicializar_config_kernel_memory(){
-    config = iniciar_config("./kernel_memory.config");
-
-    KERNEL_MEMORY_PUERTO = config_get_string_value(config, "KERNEL_MEMORY_PUERTO");
-}
+#include "main.h"
 
 int main(int argc, char* argv[]) {
     inicializar_kernel_memory();
 
     //se inicia kernel_memory como servidor
     kernel_memory_server = iniciar_servidor(KERNEL_MEMORY_PUERTO, logger);
-    log_info(logger, "INICIA KERNEL MEMORY COMO SERVIDOR");
 
     //esperar conexiones de los clientes
     // conexion kernel_scheduler
-    scheduler_cliente = esperar_cliente(kernel_memory_server, logger, "Kernel Scheduler conectado");
+    scheduler_cliente = esperar_cliente(kernel_memory_server, logger, "## Kernel Scheduler Conectado");
 
     //conexion memory_stick
-    memory_stick_cliente = esperar_cliente(kernel_memory_server, logger, "Memory Stick conectado");
+    memory_stick_cliente = esperar_cliente(kernel_memory_server, logger,  "## Memory Stick Conectado");
 
     //conexion de cpu
-    cpu_cliente = esperar_cliente(kernel_memory_server, logger, "CPU conectado");
+    cpu_cliente = esperar_cliente(kernel_memory_server, logger, "## CPU Conectada");
 
     //conexion swap
-    swap_cliente = esperar_cliente(kernel_memory_server, logger, "Swap conectado");
+    swap_cliente = esperar_cliente(kernel_memory_server, logger, "## SWAP Conectado");
+
+
+    //hago un hilo para atender los mensajes de cada modulo
+    // scheduler
+    pthread_t hilo_scheduler;
+    pthread_create(&hilo_scheduler, NULL, (void*)atender_kernel_scheduler, NULL);
+    pthread_detach(hilo_scheduler);
+
+    //memory_stick
+    pthread_t hilo_memory_stick;
+    pthread_create(&hilo_memory_stick, NULL, (void*)atender_memory_stick, NULL);
+    pthread_detach(hilo_memory_stick);
+
+    //cpu
+    pthread_t hilo_cpu;
+    pthread_create(&hilo_cpu, NULL, (void*)atender_cpu, NULL);
+    pthread_detach(hilo_cpu);
+
+    //swap
+    pthread_t hilo_swap;
+    pthread_create(&hilo_swap, NULL, (void *)atender_swap, NULL);
+    pthread_join(hilo_swap, NULL);
+
 
     //funcion saludar desde el modulo
     saludar("kernel_memory");

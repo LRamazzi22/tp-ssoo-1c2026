@@ -16,6 +16,7 @@
 
 typedef enum
 {
+	//HANDSHAKE,
 	MENSAJE,
 	PAQUETE
 }op_code;
@@ -32,6 +33,7 @@ typedef struct
 	t_buffer* buffer;
 } t_paquete;
 
+extern t_log *logger;
 
 /**
 * @brief Imprime un saludo por consola
