@@ -53,7 +53,41 @@ int main(int argc, char* argv[]) {
     // En futuros checkpoints se procesarán STDIN/STDOUT/SLEEP
     log_info(logger, "IO %s lista, esperando peticiones...", tipo_io);
 
-    pause();
+   
+while (1) {
+    t_paquete* paquete = recibir_paquete(fd_kernel_scheduler);
+    if (paquete == NULL) {
+        log_error(logger, "El Kernel se desconectó");
+        break;
+    }
+
+    // Supongamos que el Kernel te manda un código de operación
+    switch (paquete->codigo_operacion) {
+        case OPERACION_IO:
+            log_info(logger, "## PID: <PID> Inicio de IO"); // Log obligatorio [cite: 404]
+            
+            if (strcmp(tipo_io, "SLEEP") == 0) {
+                int tiempo_ms = leer_tiempo(paquete);
+                log_info(logger, "## PID: <PID> Haciendo sleep por %d milisegundos", tiempo_ms); 
+                usleep(tiempo_ms * 1000); 
+            } 
+            else if (strcmp(tipo_io, "STDIN") == 0) {
+                // Lógica de leer por teclado usando fgets() o similar 
+            }
+            else if (strcmp(tipo_io, "STDOUT") == 0) {
+                // Lógica de imprimir el contenido recibido [cite: 398]
+            }
+
+            log_info(logger, "## PID: <PID> Fin de IO"); 
+            enviar_confirmacion(fd_kernel_scheduler); 
+            break;
+            
+        default:
+            log_warning(logger, "Operación desconocida");
+            break;
+    }
+    eliminar_paquete(paquete);
+}
 
     liberar_conexion(fd_kernel_scheduler);
     config_destroy(config);

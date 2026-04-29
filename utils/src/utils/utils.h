@@ -16,7 +16,8 @@
 
 typedef enum{
     HANDSHAKE,
-    PAQUETE
+    PAQUETE,
+    PEDIR_INSTRUCCION
 } op_code;
 
 typedef enum{
@@ -60,6 +61,12 @@ typedef struct {
     psw psw;
 }t_pcb;
 
+typedef struct{
+    uint32_t pid;
+    t_registros_cpu registros;
+}t_contexto_ejecucion;
+
+
 typedef struct
 {
 	int size;
@@ -78,7 +85,8 @@ t_log* iniciar_logger(char* ruta, char* nombre, int nivel);
 void terminar_programa(t_log* logger_destruir, t_config* config_destruir);
 int crear_conexion(char* ip, char* puerto);
 void enviar_mensaje(char* mensaje, int socket_cliente);
-t_paquete* crear_paquete(void);
+t_paquete* crear_paquete(int codigo_de_operacion);
+void agregar_int_a_paquete(t_paquete* paquete, int num);
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
 void enviar_paquete(t_paquete* paquete, int socket_cliente);
 void liberar_conexion(int socket_cliente);

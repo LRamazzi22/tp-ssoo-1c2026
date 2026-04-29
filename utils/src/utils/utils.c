@@ -99,10 +99,10 @@ void crear_buffer(t_paquete* paquete)
 	paquete->buffer->stream = NULL;
 }
 
-t_paquete* crear_paquete(void)
+t_paquete* crear_paquete(int codigo_de_operacion)
 {
 	t_paquete* paquete = malloc(sizeof(t_paquete));
-	paquete->codigo_operacion = PAQUETE;
+	paquete->codigo_operacion = codigo_de_operacion;
 	crear_buffer(paquete);
 	return paquete;
 }
@@ -115,6 +115,10 @@ void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio)
 	memcpy(paquete->buffer->stream + paquete->buffer->size + sizeof(int), valor, tamanio);
 
 	paquete->buffer->size += tamanio + sizeof(int);
+}
+
+void agregar_int_a_paquete(t_paquete* paquete, int num){
+	agregar_a_paquete(paquete, &num, sizeof(int));
 }
 
 void enviar_paquete(t_paquete* paquete, int socket_cliente)
