@@ -6,6 +6,10 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
+#include "ciclo_cpu.h"
+#include "main.h"
+
+t_log* logger;
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
@@ -24,7 +28,7 @@ int main(int argc, char* argv[]) {
     char log_file[64];
     snprintf(log_file, sizeof(log_file), "cpu_%s.log", id);
 
-    t_log* logger = log_create(log_file, "CPU", true,
+    logger = log_create(log_file, "CPU", true,
                                 log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
 
     // Conectar a Kernel Scheduler
@@ -75,9 +79,20 @@ int main(int argc, char* argv[]) {
 
     // En futuros checkpoints: esperar PID del Kernel Scheduler y comenzar ciclo de instrucción
     // Las conexiones a Memory Sticks se establecerán cuando Kernel Memory notifique su existencia
-    log_info(logger, "CPU %s lista, esperando instrucciones...", id);
+    /* log_info(logger, "CPU %s lista, esperando instrucciones...", id);
 
-    pause();
+    pause(); */
+
+    cpu_cliente_kernel_memory = fd_kernel_memory;
+    log_info(logger, "CPU %s lista, comenzando ciclo de instrucciones...", id);
+
+    while (true) {
+        int resultado = cpu_ejecutar_ciclo();
+        if (resultado != 0) {
+            log_info(logger, "CPU %s detiene el ciclo con codigo %d", id, resultado);
+            break;
+        }
+    }
 
     liberar_conexion(fd_kernel_scheduler);
     liberar_conexion(fd_kernel_memory);
