@@ -16,8 +16,13 @@
 
 typedef enum{
     HANDSHAKE,
+    MENSAJE,
     PAQUETE,
-    PEDIR_INSTRUCCION
+    PEDIR_INSTRUCCION,
+    RESPUESTA_INSTRUCCION,
+    SYSCALL_REQUEST,
+    INTERRUPCION_REQUEST,
+    OPERACION_IO
 } op_code;
 
 typedef enum{
@@ -53,8 +58,22 @@ typedef enum {
     SUM,
     SUB,
     JNZ,
-    COPY_MEM
+    COPY_MEM,
+    MUTEX_CREATE,
+    MUTEX_LOCK,
+    MUTEX_UNLOCK,
+    MEM_ALLOC,
+    MEM_FREE,
+    SLEEP,
+    STDOUT,
+    STDIN,
+    INIT_PROC,
+    EXIT_PROC
 } t_nombre_instruccion;
+
+#define SEGUIR_EJECUTANDO  0
+#define SYSCALL            2
+#define INTERRUPCION       3
 
 typedef struct {
     uint32_t pid;
@@ -83,13 +102,13 @@ void saludar(char* quien);
 t_config* iniciar_config(char* ruta);
 t_log* iniciar_logger(char* ruta, char* nombre, int nivel);
 void terminar_programa(t_log* logger_destruir, t_config* config_destruir);
-int crear_conexion(char* ip, char* puerto);
+
 void enviar_mensaje(char* mensaje, int socket_cliente);
 t_paquete* crear_paquete(int codigo_de_operacion);
 void agregar_int_a_paquete(t_paquete* paquete, int num);
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
 void enviar_paquete(t_paquete* paquete, int socket_cliente);
-void liberar_conexion(int socket_cliente);
+
 void eliminar_paquete(t_paquete* paquete);
 
 
@@ -97,8 +116,7 @@ extern t_log* logger;
 
 void* recibir_buffer(int*, int);
 
-int iniciar_servidor(char* puerto, t_log* logger);
-int esperar_cliente(int socket_servidor, t_log* logger, char* mensaje);
+
 t_list* recibir_paquete(int);
 void recibir_mensaje(int);
 int recibir_operacion(int);

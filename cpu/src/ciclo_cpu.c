@@ -11,7 +11,7 @@
 
 static t_registros_cpu registros_cpu = {0};
 static t_registros_cpu* los_registros_de_la_cpu = &registros_cpu;
-static uint32_t pid_en_ejecucion = 0;
+uint32_t pid_en_ejecucion = 0;
 
 static void liberar_string_array(char** array) {
     if (!array) {
@@ -110,7 +110,6 @@ static bool escribir_registro_uint32(const char* nombre_registro, uint32_t valor
 }
 
 void fetch(int programCounter){
-    uint32_t pid_en_ejecucion;
     t_paquete* paquete = crear_paquete(PEDIR_INSTRUCCION);
     agregar_int_a_paquete(paquete, pid_en_ejecucion);
     agregar_int_a_paquete(paquete, programCounter);
@@ -130,33 +129,38 @@ int decode(){
     }
 
     char** instruccion_separada = string_split(instruccion_a_decodificar, " ");
-
-    if (!strcmp(instruccion_separada[0],"NOOP")) {
-        return NOOP;
-        
-    } if (!strcmp(instruccion_separada[0],"SET")) {
-        return SET;
-
-    }else if (!strcmp(instruccion_separada[0],"MOV_IN")) {
-        return MOV_IN;
-        
-    } else if (!strcmp(instruccion_separada[0], "MOV_OUT")) {
-        return MOV_OUT;
-        
-    } else if (!strcmp(instruccion_separada[0], "SUM")) {
-        return SUM;
-
-    } else if (!strcmp(instruccion_separada[0], "SUB")) {
-        return SUB;
-
-    } else if (!strcmp(instruccion_separada[0], "JNZ")) {
-        return JNZ;
-
-    } 
-     else {
-        log_error(logger, "Decode: Comando no reconocido");
+    if (instruccion_separada == NULL || instruccion_separada[0] == NULL) {
+        log_error(logger, "Decode: instruccion invalida");
+        liberar_string_array(instruccion_separada);
         return -1;
     }
+
+    int codigo = -1;
+
+    if      (!strcmp(instruccion_separada[0], "NOOP"))         codigo = NOOP;
+    else if (!strcmp(instruccion_separada[0], "SET"))          codigo = SET;
+    else if (!strcmp(instruccion_separada[0], "SUM"))          codigo = SUM;
+    else if (!strcmp(instruccion_separada[0], "SUB"))          codigo = SUB;
+    else if (!strcmp(instruccion_separada[0], "JNZ"))          codigo = JNZ;
+    else if (!strcmp(instruccion_separada[0], "MOV_IN"))       codigo = MOV_IN;
+    else if (!strcmp(instruccion_separada[0], "MOV_OUT"))      codigo = MOV_OUT;
+    else if (!strcmp(instruccion_separada[0], "COPY_MEM"))     codigo = COPY_MEM;
+    else if (!strcmp(instruccion_separada[0], "MUTEX_CREATE")) codigo = MUTEX_CREATE;
+    else if (!strcmp(instruccion_separada[0], "MUTEX_LOCK"))   codigo = MUTEX_LOCK;
+    else if (!strcmp(instruccion_separada[0], "MUTEX_UNLOCK")) codigo = MUTEX_UNLOCK;
+    else if (!strcmp(instruccion_separada[0], "MEM_ALLOC"))    codigo = MEM_ALLOC;
+    else if (!strcmp(instruccion_separada[0], "MEM_FREE"))     codigo = MEM_FREE;
+    else if (!strcmp(instruccion_separada[0], "SLEEP"))        codigo = SLEEP;
+    else if (!strcmp(instruccion_separada[0], "STDOUT"))       codigo = STDOUT;
+    else if (!strcmp(instruccion_separada[0], "STDIN"))        codigo = STDIN;
+    else if (!strcmp(instruccion_separada[0], "INIT_PROC"))    codigo = INIT_PROC;
+    else if (!strcmp(instruccion_separada[0], "EXIT"))         codigo = EXIT_PROC;
+    else {
+        log_error(logger, "Decode: Comando no reconocido: %s", instruccion_separada[0]);
+    }
+
+    liberar_string_array(instruccion_separada);
+    return codigo;
 }
 
 int ejecutar_instruccion (int codigo_instruccion) {
@@ -172,7 +176,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
 
     switch (codigo_instruccion) {
         case NOOP:
-            log_info(logger, "PID: %u - EJECUTANDO: NOOP", pid_en_ejecucion);
+            log_info(logger, "## PID: %u - Ejecutando: NOOP -", pid_en_ejecucion);
             resultado = SEGUIR_EJECUTANDO;
             break;
 
@@ -184,7 +188,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             int numero = atoi(instruccion_separada[2]);
             set(instruccion_separada[1], numero);
-            log_info(logger, "PID: %u - EJECUTANDO: SET %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
+            log_info(logger, "## PID: %u - Ejecutando: SET - %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
@@ -196,7 +200,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
                 break;
             }
             sum(instruccion_separada[1], instruccion_separada[2]);
-            log_info(logger, "PID: %u - EJECUTANDO: SUM %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
+            log_info(logger, "## PID: %u - Ejecutando: SUM - %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
             resultado = SEGUIR_EJECUTANDO;
             break;
 
@@ -207,7 +211,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
                 break;
             }
             sub(instruccion_separada[1], instruccion_separada[2]);
-            log_info(logger, "PID: %u - EJECUTANDO: SUB %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
+            log_info(logger, "## PID: %u - Ejecutando: SUB - %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
             resultado = SEGUIR_EJECUTANDO;
             break;
 
@@ -219,14 +223,47 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             int nuevo_pc = atoi(instruccion_separada[2]);
             jnz(instruccion_separada[1], nuevo_pc);
-            log_info(logger, "PID: %u - EJECUTANDO: JNZ %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
+            log_info(logger, "## PID: %u - Ejecutando: JNZ - %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
 
-    default:
-        printf("Execute: Comando no reconocido");
-        return 1;
+        /* ── SYSCALLS: la CPU las detecta y se las pasa al Kernel Scheduler ── */
+        case MUTEX_CREATE:
+        case MUTEX_LOCK:
+        case MUTEX_UNLOCK:
+        case MEM_ALLOC:
+        case MEM_FREE:
+        case SLEEP:
+        case STDOUT:
+        case STDIN:
+        case INIT_PROC:
+        case EXIT_PROC: {
+            /* Guardamos contexto en KM y avisamos al KS el motivo de la syscall.
+               El KS nos mandará un nuevo PID cuando corresponda.
+               Por ahora enviamos el nombre de la syscall como string. */
+            log_info(logger, "## PID: %u - Ejecutando: %s - %s %s",
+                     pid_en_ejecucion,
+                     instruccion_separada[0],
+                     instruccion_separada[1] ? instruccion_separada[1] : "",
+                     instruccion_separada[2] ? instruccion_separada[2] : "");
+            resultado = SYSCALL;   /* señal para que cpu_ejecutar_ciclo devuelva el proceso al KS */
+            break;
+        }
+
+        /* MOV_IN, MOV_OUT, COPY_MEM requieren memoria real → CP3 */
+        case MOV_IN:
+        case MOV_OUT:
+        case COPY_MEM:
+            log_warning(logger, "## PID: %u - Ejecutando: %s (mock - sin memoria aun)",
+                        pid_en_ejecucion, instruccion_separada[0]);
+            resultado = SEGUIR_EJECUTANDO;
+            break;
+
+        default:
+            log_error(logger, "Execute: Comando no reconocido: %d", codigo_instruccion);
+            resultado = -1;
+            break;
     }
 
     liberar_string_array(instruccion_separada);
@@ -303,179 +340,32 @@ void jnz(char* nombre_registro, int nuevo_pc) {
 }
 
 int cpu_ejecutar_ciclo(void) {
+    /* ── FETCH ── */
     fetch(los_registros_de_la_cpu->PC);
-    atender_kernel_memory();
+    atender_kernel_memory();   /* bloquea hasta recibir la instruccion de KM */
 
+    /* ── DECODE ── */
     int codigo = decode();
     if (codigo < 0) {
         return -1;
     }
 
-    int resultado = execute(codigo);
+    /* ── EXECUTE ── */
+    int resultado = ejecutar_instruccion(codigo);
+
+    /* Si la instruccion NO modifico el PC, sumamos 1 */
     if (resultado == SEGUIR_EJECUTANDO) {
         los_registros_de_la_cpu->PC += 1;
     }
+
+    /* ── CHECK INTERRUPT ── */
+    /* Chequeamos si el KS nos mando una interrupcion (ej: fin de quantum).
+       Como en CP2 no hay RR todavia, simplemente chequeamos sin bloquear. */
+    if (check_interrupt()) {
+        log_info(logger, "## Interrupcion recibida");
+        /* Devolver proceso al KS con motivo INTERRUPCION */
+        return INTERRUPCION;
+    }
+
     return resultado;
 }
-
-    int tamano_datos = 0;
-    void* registro_datos = apuntar_a_registro(reg_datos, &tamano_datos);
-
-    tamano_datos = tamano_datos / 8;
-
-    int tamano_direccion = 0;
-    void* registro_direccion = apuntar_a_registro(reg_direccion, &tamano_direccion);
-
-    direccion_fisica* dir_fisica;
-
-    if (tamano_direccion == 8) {
-        uint8_t* registro_direccion2 = (uint8_t*)registro_direccion;
-        uint8_t contenido = *registro_direccion2;
-        dir_fisica = traducir_dir_logica(pid_en_ejecucion,(int)contenido);
-
-    } else if (tamano_direccion == 32) {
-        uint32_t* registro_direccion2 = (uint32_t*)registro_direccion;
-        uint32_t contenido = *registro_direccion2;
-        dir_fisica = traducir_dir_logica(pid_en_ejecucion,(int)contenido);
-    }
-
-    if((tam_de_pags_memoria - dir_fisica ->desplazamiento) >= tamano_datos){
-        t_paquete* paquete = crear_paquete(ESCRITURA_CODE);
-        agregar_int_a_paquete(paquete, pid_en_ejecucion);
-        agregar_int_a_paquete(paquete, dir_fisica ->dir_fisica_final);
-        agregar_int_a_paquete(paquete, tamano_datos);
-        agregar_a_paquete(paquete, registro_datos, tamano_datos);
-
-        enviar_paquete(paquete,cpu_cliente_memoria);
-        eliminar_paquete(paquete);
-
-        bool confirm = confirmacion_escritura();
-
-        if(!confirm){
-            free(dir_fisica);
-            return false;
-        }
-
-    }
-    else{
-        float tamano_datos_sobrantes = tamano_datos - (tam_de_pags_memoria - dir_fisica ->desplazamiento);
-
-        int cant_nuevas_pags = ceil(tamano_datos_sobrantes / tam_de_pags_memoria);
-
-        t_paquete* paquete2 = crear_paquete(ESCRITURA_CODE);
-        agregar_int_a_paquete(paquete2, pid_en_ejecucion);
-        agregar_int_a_paquete(paquete2, dir_fisica ->dir_fisica_final);
-        agregar_int_a_paquete(paquete2, (tam_de_pags_memoria - dir_fisica ->desplazamiento));
-
-        void* fraccion1_reg_datos = malloc(tam_de_pags_memoria - dir_fisica ->desplazamiento);
-
-        memcpy(fraccion1_reg_datos,registro_datos, (tam_de_pags_memoria - dir_fisica ->desplazamiento));
-
-        agregar_a_paquete(paquete2,fraccion1_reg_datos,(tam_de_pags_memoria - dir_fisica ->desplazamiento));
-
-
-        enviar_paquete(paquete2,cpu_cliente_memoria);
-        eliminar_paquete(paquete2);
-
-        bool confirm = confirmacion_escritura();
-
-        if(!confirm){
-            free(dir_fisica);
-            free(fraccion1_reg_datos);
-            return false;
-        }
-
-        free(fraccion1_reg_datos);
-
-
-        int nueva_pag = dir_fisica ->num_de_pag_base + 1;
-
-        int bytes_restantes_a_copiar = tamano_datos_sobrantes;
-
-        int desplazamiento_en_reg_datos = (tam_de_pags_memoria - dir_fisica ->desplazamiento);
-
-        for (int i = 0; i < cant_nuevas_pags; i++){
-            int nuevo_marco = solicitar_marco(pid_en_ejecucion, nueva_pag);
-            nueva_pag++;
-
-            //Como tenemos que continuar desde la anterior pagina, el desplazamiento en el nuevo marco es 0, por lo que la direccion fisica es
-
-            int nueva_dir_fisica_final = nuevo_marco * tam_de_pags_memoria;
-
-            if(bytes_restantes_a_copiar > tam_de_pags_memoria){
-                t_paquete* paquete3 = crear_paquete(ESCRITURA_CODE);
-                agregar_int_a_paquete(paquete3, pid_en_ejecucion);
-                agregar_int_a_paquete(paquete3, nueva_dir_fisica_final);
-                agregar_int_a_paquete(paquete3, tam_de_pags_memoria);
-
-                void* fraccionx_reg_datos = malloc(tam_de_pags_memoria);
-
-                memcpy(fraccionx_reg_datos,registro_datos + desplazamiento_en_reg_datos, tam_de_pags_memoria);
-
-                agregar_a_paquete(paquete3,fraccionx_reg_datos,tam_de_pags_memoria);
-
-
-                enviar_paquete(paquete3,cpu_cliente_memoria);
-                eliminar_paquete(paquete3);
-
-                bool confirm = confirmacion_escritura();
-
-                if(!confirm){
-                    free(dir_fisica);
-                    free(fraccionx_reg_datos);
-                    return false;
-                }
-
-                free(fraccionx_reg_datos);
-
-                bytes_restantes_a_copiar = bytes_restantes_a_copiar - tam_de_pags_memoria;
-                desplazamiento_en_reg_datos = desplazamiento_en_reg_datos + tam_de_pags_memoria;
-            }
-            else{
-                t_paquete* paquete4 = crear_paquete(ESCRITURA_CODE);
-                agregar_int_a_paquete(paquete4, pid_en_ejecucion);
-                agregar_int_a_paquete(paquete4, nueva_dir_fisica_final);
-                agregar_int_a_paquete(paquete4, bytes_restantes_a_copiar);
-
-                void* fraccionX_reg_datos = malloc(bytes_restantes_a_copiar);
-
-                memcpy(fraccionX_reg_datos,registro_datos + desplazamiento_en_reg_datos, bytes_restantes_a_copiar);
-
-                agregar_a_paquete(paquete4,fraccionX_reg_datos, bytes_restantes_a_copiar);
-
-
-                enviar_paquete(paquete4,cpu_cliente_memoria);
-                eliminar_paquete(paquete4);
-
-
-                bool confirm = confirmacion_escritura();
-
-                if(!confirm){
-                    free(dir_fisica);
-                    free(fraccionX_reg_datos);
-                    return false;
-                }
-
-                free(fraccionX_reg_datos);
-
-                
-            }
-        }
-
-    }
-
-    
-    if(tamano_datos == 1){
-        uint8_t* registro_datos2 = (uint8_t*)registro_datos;
-        log_info(logger_obligatorio, "PID: %d- Acción: ESCRIBIR - Dirección Fisica: %d - Valor: %d", pid_en_ejecucion, dir_fisica ->dir_fisica_final, *registro_datos2);
-    }
-    else if(tamano_datos == 4){
-        uint32_t* registro_datos2 = (uint32_t*)registro_datos;
-        log_info(logger_obligatorio, "PID: %d- Acción: ESCRIBIR - Dirección Fisica: %d - Valor: %d", pid_en_ejecucion, dir_fisica ->dir_fisica_final, *registro_datos2);
-    }
-
-
-    free(dir_fisica);    
-
-   return true;
-} */

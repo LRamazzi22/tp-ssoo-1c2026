@@ -11,6 +11,9 @@
 
 t_log* logger;
 
+int cpu_cliente_kernel_memory = -1;
+int cpu_cliente_kernel_scheduler = -1;
+
 int main(int argc, char* argv[]) {
     if (argc < 3) {
         fprintf(stderr, "Uso: %s [Archivo Config] [Identificador]\n", argv[0]);
@@ -50,6 +53,7 @@ int main(int argc, char* argv[]) {
         log_destroy(logger);
         return EXIT_FAILURE;
     }
+    cpu_cliente_kernel_scheduler = fd_kernel_scheduler; 
 
     log_info(logger, "Conectado a Kernel Scheduler");
 

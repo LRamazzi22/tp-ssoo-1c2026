@@ -7,6 +7,7 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
+#include <utils/utils.h>
 
 t_log* logger;
 

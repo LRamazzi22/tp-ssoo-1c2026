@@ -5,6 +5,7 @@
 #include "main.h"
 #include "ciclo_cpu.h"
 
+char* instruccion_a_decodificar = NULL;
 
 void atender_kernel_memory(){
     log_info(logger, "Esperando mensajes de Kernel Memory");
@@ -47,4 +48,17 @@ void atender_kernel_memory(){
 			log_warning(logger,"Operacion desconocida. No quieras meter la pata");
 			break;
     }
+}
+
+/* Devuelve 1 si el KS mando una interrupcion para el PID actual, 0 si no.
+   Usa MSG_DONTWAIT para no bloquear: si no hay nada, retorna 0 inmediatamente. */
+int check_interrupt(void) {
+    int op;
+    ssize_t n = recv(cpu_cliente_kernel_scheduler, &op, sizeof(int), MSG_DONTWAIT);
+    if (n <= 0) {
+        return 0;   /* no habia nada o conexion cerrada */
+    }
+    /* op deberia ser el codigo de INTERRUPCION definido en el protocolo */
+    log_info(logger, "## Interrupcion recibida");
+    return 1;
 }

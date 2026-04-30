@@ -6,5 +6,6 @@
 extern char* instruccion_a_decodificar;
 extern int cpu_cliente_kernel_memory;
 extern uint32_t pid_en_ejecucion;
+extern int cpu_cliente_kernel_scheduler;
 
 #endif // CPU_MAIN_H
