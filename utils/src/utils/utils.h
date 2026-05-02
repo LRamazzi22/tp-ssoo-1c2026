@@ -13,6 +13,7 @@
 #include<commons/config.h>
 #include<commons/collections/list.h>
 #include<assert.h>
+#include <errno.h>
 
 typedef enum{
     HANDSHAKE,
@@ -20,6 +21,9 @@ typedef enum{
     PAQUETE,
     PEDIR_INSTRUCCION,
     RESPUESTA_INSTRUCCION,
+    REGISTRAR_PROCESO,
+    EJECUTAR_PROCESO,
+    DEVOLVER_PROCESO,
     SYSCALL_REQUEST,
     INTERRUPCION_REQUEST,
     OPERACION_IO

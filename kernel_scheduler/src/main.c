@@ -7,6 +7,8 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
+#include <utils/utils.h>
+#include <errno.h>
 
 t_log* logger;
 int fd_kernel_memory;
@@ -25,21 +27,66 @@ void* atender_cliente(void* arg) {
     }
 
     switch (tipo) {
-        case MODULO_CPU:
+        case MODULO_CPU: {
             log_info(logger, "## CPU %s Conectada", identificador);
+
+            // Mandar PID 0 a la CPU para que empiece a ejecutar
+            t_paquete* paquete_pid = crear_paquete(EJECUTAR_PROCESO);
+            agregar_int_a_paquete(paquete_pid, 0);  // PID = 0
+            enviar_paquete(paquete_pid, client_fd);
+            eliminar_paquete(paquete_pid);
+            log_info(logger, "## PID: 0 enviado a CPU %s", identificador);
+
+            // Esperar que la CPU devuelva el proceso cuando termina
+            while (1) {
+                int cod_op = recibir_operacion(client_fd);
+                if (cod_op == -1) {
+                    log_info(logger, "CPU %s desconectada", identificador);
+                    break;
+                }
+                if (cod_op == DEVOLVER_PROCESO) {
+                    int tamanio_buffer = 0;
+                    void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
+                    if (buffer == NULL) break;
+
+                    int desp = 0;
+
+                    int tam_pid = 0;
+                    memcpy(&tam_pid, buffer + desp, sizeof(int));
+                    desp += sizeof(int);
+                    uint32_t pid = 0;
+                    memcpy(&pid, buffer + desp, tam_pid);
+                    desp += tam_pid;
+
+                    int tam_motivo = 0;
+                    memcpy(&tam_motivo, buffer + desp, sizeof(int));
+                    desp += sizeof(int);
+                    int motivo = 0;
+                    memcpy(&motivo, buffer + desp, tam_motivo);
+
+                    free(buffer);
+
+                    log_info(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
+
+                    // Por ahora: si es EXIT_PROC, logueamos fin del proceso
+                    if (motivo == EXIT_PROC) {
+                        log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
+                    }
+                }
+            }
             break;
+        }
+
         case MODULO_IO:
             log_info(logger, "## IO %s Conectado", identificador);
+            char buf2;
+            while (recv(client_fd, &buf2, 1, 0) > 0);
             break;
+
         default:
-            log_warning(logger, "Módulo inesperado conectado: %s", nombre_modulo(tipo));
+            log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;
     }
-
-    // Mantener conexión activa hasta desconexión
-    // En futuros checkpoints se procesarán pedidos (syscalls, IO, etc.)
-    char buf;
-    while (recv(client_fd, &buf, 1, 0) > 0);
 
     liberar_conexion(client_fd);
     return NULL;
@@ -81,6 +128,16 @@ int main(int argc, char* argv[]) {
     }
 
     log_info(logger, "## Conectado a Kernel Memory");
+
+    // Avisar a KM qué archivo ejecuta el PID 0
+    char* path_proceso = argv[2];   // el segundo argumento del KS
+    t_paquete* paquete_proceso = crear_paquete(REGISTRAR_PROCESO);
+    agregar_int_a_paquete(paquete_proceso, 0);                          // PID = 0
+    agregar_a_paquete(paquete_proceso, path_proceso, strlen(path_proceso) + 1);
+    enviar_paquete(paquete_proceso, fd_kernel_memory);
+    log_debug(logger, "REGISTRAR_PROCESO enviado - PID: 0 - Path: '%s'", path_proceso);
+    eliminar_paquete(paquete_proceso);
+    log_info(logger, "## Proceso inicial registrado: %s", path_proceso);
 
     // Iniciar servidor para CPUs e IO
     char* puerto = config_get_string_value(config, "PUERTO_ESCUCHA");
