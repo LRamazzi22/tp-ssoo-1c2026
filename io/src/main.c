@@ -6,6 +6,7 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
+#include <utils/utils.h>
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
@@ -53,7 +54,9 @@ int main(int argc, char* argv[]) {
     // En futuros checkpoints se procesarán STDIN/STDOUT/SLEEP
     log_info(logger, "IO %s lista, esperando peticiones...", tipo_io);
 
+   
     pause();
+
 
     liberar_conexion(fd_kernel_scheduler);
     config_destroy(config);
