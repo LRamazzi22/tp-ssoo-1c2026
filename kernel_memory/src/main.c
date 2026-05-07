@@ -201,6 +201,35 @@ void atender_cpu(int client_fd) {
                 break;
             }
 
+            case OPERACION_IO: {
+                // Por ahora devolvemos un valor fijo de espacio libre
+                int espacio_libre = 1024;  // mock
+                t_paquete* respuesta = crear_paquete(MENSAJE);
+                agregar_int_a_paquete(respuesta, espacio_libre);
+                enviar_paquete(respuesta, client_fd);
+                eliminar_paquete(respuesta);
+                log_info(logger, "## Espacio libre reportado: %d", espacio_libre);
+                break;
+            }
+
+            case SYSCALL_REQUEST: {
+                // CPU pide leer/escribir memoria
+                int tamanio_buffer = 0;
+                void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
+                if (buffer == NULL) break;
+
+                // Por ahora no procesamos nada, solo devolvemos OK
+                t_paquete* respuesta = crear_paquete(MENSAJE);
+                char* ok = "OK";
+                agregar_a_paquete(respuesta, ok, strlen(ok) + 1);
+                enviar_paquete(respuesta, client_fd);
+                eliminar_paquete(respuesta);
+                free(buffer);
+
+                log_info(logger, "## Lectura/Escritura de memoria contestada con OK (mock)");
+                break;
+            }
+
             default:
                 log_warning(logger, "CPU envió operación desconocida: %d", cod_op);
                 break;
