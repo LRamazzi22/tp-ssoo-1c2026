@@ -9,7 +9,7 @@
 
 static t_registros_cpu registros_cpu = {0};
 static t_registros_cpu* los_registros_de_la_cpu = &registros_cpu;
-extern uint32_t pid_en_ejecucion = 0;
+extern uint32_t pid_en_ejecucion;
 
 static void liberar_string_array(char** array) {
     if (!array) {
@@ -252,7 +252,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MUTEX_CREATE - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_CREATE", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_CREATE", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -265,7 +265,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MUTEX_LOCK - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_LOCK", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_LOCK", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -278,7 +278,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MUTEX_UNLOCK - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_UNLOCK", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_UNLOCK", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -291,7 +291,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MEM_ALLOC - %s %s", 
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_ALLOC", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_ALLOC", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -304,7 +304,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MEM_FREE - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_FREE", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_FREE", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -317,7 +317,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: SLEEP - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "SLEEP", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "SLEEP", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -330,7 +330,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: STDOUT - %s %s", 
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -343,7 +343,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: STDIN - %s %s", 
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -356,7 +356,7 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: INIT_PROC - %s %s", 
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "INIT_PROC", p[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "INIT_PROC", instruccion_separada[1]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -522,9 +522,13 @@ int cpu_ejecutar_ciclo(void) {
         /* ── CHECK INTERRUPT ── */
         /* Chequeamos si el KS nos mando una interrupcion (ej: fin de quantum). */
         if (check_interrupt()) {
-            log_info(logger, "## Interrupcion recibida");
-            /* Devolver proceso al KS con motivo INTERRUPCION */
-            return INTERRUPCION;
+        // Enviar paquete y retornar RESULTADO_INT
+        t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
+        agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
+        agregar_int_a_paquete(pkt, INTERRUPCION);
+        enviar_paquete(pkt, cpu_cliente_kernel_scheduler);
+        eliminar_paquete(pkt);
+        return RESULTADO_INT;
         }
     }
 
