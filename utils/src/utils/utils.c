@@ -53,13 +53,6 @@ void pcb_cambiar_estado(t_pcb* pcb, psw nuevo_estado) {
     }
 }
 
-const char* pcb_nombre_estado(psw estado) {
-    if (estado >= 0 && estado <= SUSP_BLOCK) {
-        return NOMBRES_ESTADO[estado];
-    }
-    return "UNKNOWN";
-}
-
 static const char* NOMBRES_ESTADO[] = {
     [NEW] = "NEW",
     [READY] = "READY",
@@ -69,6 +62,15 @@ static const char* NOMBRES_ESTADO[] = {
     [SUSP_READY] = "SUSP_READY",
     [SUSP_BLOCK] = "SUSP_BLOCK"
 };
+
+
+const char* pcb_nombre_estado(psw estado) {
+    if (estado >= 0 && estado <= SUSP_BLOCK) {
+        return NOMBRES_ESTADO[estado];
+    }
+    return "UNKNOWN";
+}
+
 
 void saludar(char* quien) {
     printf("Hola desde %s!!\n", quien);
