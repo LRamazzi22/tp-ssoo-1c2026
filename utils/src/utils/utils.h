@@ -26,7 +26,8 @@ typedef enum{
     DEVOLVER_PROCESO,
     SYSCALL_REQUEST,
     INTERRUPCION_REQUEST,
-    OPERACION_IO
+    OPERACION_IO,
+    IO_FINALIZADA
 } op_code;
 
 typedef enum{

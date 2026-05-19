@@ -7,6 +7,7 @@
 #include <utils/sockets.h>
 #include <utils/protocol.h>
 #include <utils/utils.h>
+#include <sleep.h>
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
@@ -15,6 +16,7 @@ int main(int argc, char* argv[]) {
     }
 
     char* tipo_io = argv[2];
+
 
     t_config* config = config_create(argv[1]);
     if (config == NULL) {
@@ -49,6 +51,16 @@ int main(int argc, char* argv[]) {
     }
 
     log_info(logger, "## Conectado a Kernel Scheduler");
+
+    if (strcmp(tipo_io, "STDIN") == 0) {
+        ejecutar_interfaz_stdin(fd_kernel_scheduler, logger, config);
+    } else if (strcmp(tipo_io, "STDOUT") == 0) {
+        ejecutar_interfaz_stdout(fd_kernel_scheduler, logger, config);
+    } else if (strcmp(tipo_io, "SLEEP") == 0) {
+        ejecutar_interfaz_sleep(fd_kernel_scheduler, logger, config);
+    } else {
+        log_error(logger, "Modo de IO no reconocido: %s", tipo_io);
+    }
 
     // Esperar peticiones del Kernel Scheduler
     // En futuros checkpoints se procesarán STDIN/STDOUT/SLEEP

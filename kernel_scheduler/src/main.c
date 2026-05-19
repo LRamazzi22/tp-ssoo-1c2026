@@ -77,10 +77,34 @@ void* atender_cliente(void* arg) {
             break;
         }
 
-        case MODULO_IO:
+        case MODULO_IO: {
             log_info(logger, "## IO %s Conectado", identificador);
-            char buf2;
-            while (recv(client_fd, &buf2, 1, 0) > 0);
+            
+            // --- HACK DE PRUEBA: Si es SLEEP, le mandamos una tarea al toque ---
+            if (strcmp(identificador, "SLEEP") == 0) {
+                log_info(logger, "Mandando petición de prueba a SLEEP...");
+                
+                t_paquete* peticion_sleep = crear_paquete(OPERACION_IO); // Usamos tu op_code
+                
+                // Agregamos PID 0 y 5000 milisegundos (5 segundos)
+                agregar_int_a_paquete(peticion_sleep, 0);
+                agregar_int_a_paquete(peticion_sleep, 5000);
+                
+                enviar_paquete(peticion_sleep, client_fd);
+                eliminar_paquete(peticion_sleep);
+                
+                // Ahora nos quedamos esperando que el módulo IO termine y nos avise
+                int cod_op = recibir_operacion(client_fd);
+                if (cod_op == IO_FINALIZADA) { // Asumo que definiste IO_FINALIZADA en tu enum
+                    log_info(logger, "¡El módulo SLEEP terminó su tarea y avisó al Kernel!");
+                } else if (cod_op == -1) {
+                    log_error(logger, "El módulo SLEEP se desconectó inesperadamente.");
+                }
+            } else {
+                // Comportamiento por defecto para STDIN y STDOUT por ahora
+                char buf2;
+                while (recv(client_fd, &buf2, 1, 0) > 0);
+            }
             break;
 
         default:
