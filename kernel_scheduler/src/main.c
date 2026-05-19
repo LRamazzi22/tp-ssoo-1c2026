@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <IoManager.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
@@ -80,59 +81,7 @@ void* atender_cliente(void* arg) {
         case MODULO_IO: {
             log_info(logger, "## IO %s Conectado", identificador);
             
-            if (strcmp(identificador, "SLEEP") == 0) {
-                log_info(logger, "Mandando petición de prueba a SLEEP...");
-                
-                t_paquete* peticion_sleep = crear_paquete(OPERACION_IO); 
-                
-                // Agregamos PID 0 y 5000 milisegundos (5 segundos)
-                agregar_int_a_paquete(peticion_sleep, 0);
-                agregar_int_a_paquete(peticion_sleep, 5000);
-                
-                enviar_paquete(peticion_sleep, client_fd);
-                eliminar_paquete(peticion_sleep);
-                
-                
-                int cod_op = recibir_operacion(client_fd);
-                if (cod_op == IO_FINALIZADA) { 
-                    log_info(logger, "¡El módulo SLEEP terminó su tarea y avisó al Kernel!");
-                } else if (cod_op == -1) {
-                    log_error(logger, "El módulo SLEEP se desconectó inesperadamente.");
-                }
-            } if(strcmp(identificador, "STDOUT") == 0)
-            {
-                log_info(logger, "Mandando petición de prueba a STDOUT...");
-                
-                t_paquete* peticion_stdout = crear_paquete(OPERACION_IO); 
-                
-                char* mensaje_prueba = "Hola Mundo desde el Kernel Scheduler!";
-                
-                // 3. Calculamos el tamaño: strlen(texto) + 1 (para incluir el \0)
-                
-                
-                // 4. Lo agregamos al paquete
-                
-                agregar_int_a_paquete(peticion_stdout, 0); //PID
-                agregar_string_a_paquete(peticion_stdout, mensaje_prueba);
-                
-                enviar_paquete(peticion_stdout, client_fd);
-                eliminar_paquete(peticion_stdout);
-                
-                
-                int cod_op = recibir_operacion(client_fd);
-                if (cod_op == IO_FINALIZADA) { 
-                    log_info(logger, "¡El módulo STDOUT terminó su tarea y avisó al Kernel!");
-                } else if (cod_op == -1) {
-                    log_error(logger, "El módulo STDOUT se desconectó inesperadamente.");
-                }
-            } 
-            else {
-                // Comportamiento por defecto para STDIN por ahora
-                char buf2;
-                while (recv(client_fd, &buf2, 1, 0) > 0);
-            }
-            break;
-
+            interaccion_Io(logger, identificador, client_fd);
         default:
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;

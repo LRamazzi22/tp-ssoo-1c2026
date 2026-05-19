@@ -56,7 +56,7 @@ int main(int argc, char* argv[]) {
     log_info(logger, "## Conectado a Kernel Scheduler");
 
     if (strcmp(tipo_io, "STDIN") == 0) {
-        //ejecutar_interfaz_stdin(fd_kernel_scheduler, logger, config);
+        iniciar_interfaz_stdin(fd_kernel_scheduler, logger, config);
     } else if (strcmp(tipo_io, "STDOUT") == 0) {
         iniciar_interfaz_stdout(fd_kernel_scheduler, logger, config);
     } else if (strcmp(tipo_io, "SLEEP") == 0) {
