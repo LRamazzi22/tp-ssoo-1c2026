@@ -9,6 +9,8 @@
 #include <utils/utils.h>
 #include <sleep.h>
 
+t_log* logger;
+
 int main(int argc, char* argv[]) {
     if (argc < 3) {
         fprintf(stderr, "Uso: %s [Archivo Config] [Tipo]\n", argv[0]);
@@ -27,7 +29,7 @@ int main(int argc, char* argv[]) {
     char log_file[64];
     snprintf(log_file, sizeof(log_file), "io_%s.log", tipo_io);
 
-    t_log* logger = log_create(log_file, "IO", true,
+    logger = log_create(log_file, "IO", true,
                                 log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
 
     // Conectar a Kernel Scheduler
@@ -53,11 +55,11 @@ int main(int argc, char* argv[]) {
     log_info(logger, "## Conectado a Kernel Scheduler");
 
     if (strcmp(tipo_io, "STDIN") == 0) {
-        ejecutar_interfaz_stdin(fd_kernel_scheduler, logger, config);
+        //ejecutar_interfaz_stdin(fd_kernel_scheduler, logger, config);
     } else if (strcmp(tipo_io, "STDOUT") == 0) {
-        ejecutar_interfaz_stdout(fd_kernel_scheduler, logger, config);
+        //ejecutar_interfaz_stdout(fd_kernel_scheduler, logger, config);
     } else if (strcmp(tipo_io, "SLEEP") == 0) {
-        ejecutar_interfaz_sleep(fd_kernel_scheduler, logger, config);
+        iniciar_interfaz_sleep(fd_kernel_scheduler, logger, config);
     } else {
         log_error(logger, "Modo de IO no reconocido: %s", tipo_io);
     }

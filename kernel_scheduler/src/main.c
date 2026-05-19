@@ -110,6 +110,7 @@ void* atender_cliente(void* arg) {
         default:
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;
+        }
     }
 
     liberar_conexion(client_fd);
