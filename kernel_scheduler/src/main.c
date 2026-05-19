@@ -108,12 +108,12 @@ void* atender_cliente(void* arg) {
                 char* mensaje_prueba = "Hola Mundo desde el Kernel Scheduler!";
                 
                 // 3. Calculamos el tamaño: strlen(texto) + 1 (para incluir el \0)
-                int tamanio_mensaje = strlen(mensaje_prueba) + 1;
+                
                 
                 // 4. Lo agregamos al paquete
                 
                 agregar_int_a_paquete(peticion_stdout, 0); //PID
-                agregar_a_paquete(peticion_stdout, mensaje_prueba, tamanio_mensaje);
+                agregar_string_a_paquete(peticion_stdout, mensaje_prueba);
                 
                 enviar_paquete(peticion_stdout, client_fd);
                 eliminar_paquete(peticion_stdout);
