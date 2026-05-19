@@ -8,6 +8,7 @@
 #include <utils/protocol.h>
 #include <utils/utils.h>
 #include <sleep.h>
+#include <stdout.h>
 
 t_log* logger;
 
@@ -57,7 +58,7 @@ int main(int argc, char* argv[]) {
     if (strcmp(tipo_io, "STDIN") == 0) {
         //ejecutar_interfaz_stdin(fd_kernel_scheduler, logger, config);
     } else if (strcmp(tipo_io, "STDOUT") == 0) {
-        //ejecutar_interfaz_stdout(fd_kernel_scheduler, logger, config);
+        iniciar_interfaz_stdout(fd_kernel_scheduler, logger, config);
     } else if (strcmp(tipo_io, "SLEEP") == 0) {
         iniciar_interfaz_sleep(fd_kernel_scheduler, logger, config);
     } else {

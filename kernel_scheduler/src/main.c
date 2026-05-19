@@ -80,11 +80,10 @@ void* atender_cliente(void* arg) {
         case MODULO_IO: {
             log_info(logger, "## IO %s Conectado", identificador);
             
-            // --- HACK DE PRUEBA: Si es SLEEP, le mandamos una tarea al toque ---
             if (strcmp(identificador, "SLEEP") == 0) {
                 log_info(logger, "Mandando petición de prueba a SLEEP...");
                 
-                t_paquete* peticion_sleep = crear_paquete(OPERACION_IO); // Usamos tu op_code
+                t_paquete* peticion_sleep = crear_paquete(OPERACION_IO); 
                 
                 // Agregamos PID 0 y 5000 milisegundos (5 segundos)
                 agregar_int_a_paquete(peticion_sleep, 0);
@@ -93,15 +92,42 @@ void* atender_cliente(void* arg) {
                 enviar_paquete(peticion_sleep, client_fd);
                 eliminar_paquete(peticion_sleep);
                 
-                // Ahora nos quedamos esperando que el módulo IO termine y nos avise
+                
                 int cod_op = recibir_operacion(client_fd);
-                if (cod_op == IO_FINALIZADA) { // Asumo que definiste IO_FINALIZADA en tu enum
+                if (cod_op == IO_FINALIZADA) { 
                     log_info(logger, "¡El módulo SLEEP terminó su tarea y avisó al Kernel!");
                 } else if (cod_op == -1) {
                     log_error(logger, "El módulo SLEEP se desconectó inesperadamente.");
                 }
-            } else {
-                // Comportamiento por defecto para STDIN y STDOUT por ahora
+            } if(strcmp(identificador, "STDOUT") == 0)
+            {
+                log_info(logger, "Mandando petición de prueba a STDOUT...");
+                
+                t_paquete* peticion_stdout = crear_paquete(OPERACION_IO); 
+                
+                char* mensaje_prueba = "Hola Mundo desde el Kernel Scheduler!";
+                
+                // 3. Calculamos el tamaño: strlen(texto) + 1 (para incluir el \0)
+                int tamanio_mensaje = strlen(mensaje_prueba) + 1;
+                
+                // 4. Lo agregamos al paquete
+                
+                agregar_int_a_paquete(peticion_stdout, 0); //PID
+                agregar_a_paquete(peticion_stdout, mensaje_prueba, tamanio_mensaje);
+                
+                enviar_paquete(peticion_stdout, client_fd);
+                eliminar_paquete(peticion_stdout);
+                
+                
+                int cod_op = recibir_operacion(client_fd);
+                if (cod_op == IO_FINALIZADA) { 
+                    log_info(logger, "¡El módulo STDOUT terminó su tarea y avisó al Kernel!");
+                } else if (cod_op == -1) {
+                    log_error(logger, "El módulo STDOUT se desconectó inesperadamente.");
+                }
+            } 
+            else {
+                // Comportamiento por defecto para STDIN por ahora
                 char buf2;
                 while (recv(client_fd, &buf2, 1, 0) > 0);
             }
