@@ -28,7 +28,8 @@ typedef enum{
     INTERRUPCION_REQUEST,
     OPERACION_IO,
     ACTUALIZAR_CONTEXTO,
-    PEDIR_CONTEXTO
+    PEDIR_CONTEXTO,
+    INTERRUPCION_QUANTUM
 } op_code;
 
 typedef enum{
@@ -42,7 +43,7 @@ typedef enum{
 } psw;
 
 typedef enum {
-    EXIT_PROC = 1,
+    EXIT = 1,
     INTERRUPCION = 2,
     SYSCALL_REQUEST_CODE = 3
 } t_motivo_devolucion;
@@ -84,8 +85,8 @@ typedef enum {
 } t_nombre_instruccion;
 
 #define SEGUIR_EJECUTANDO  0
-#define SYSCALL            2
-#define INTERRUPCION       3
+#define RESULTADO_SYSCALL  2
+#define RESULTADO_INT      3
 
 typedef struct {
     uint32_t pid;

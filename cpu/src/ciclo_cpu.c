@@ -11,7 +11,7 @@
 
 static t_registros_cpu registros_cpu = {0};
 static t_registros_cpu* los_registros_de_la_cpu = &registros_cpu;
-uint32_t pid_en_ejecucion = 0;
+extern uint32_t pid_en_ejecucion;
 
 static void liberar_string_array(char** array) {
     if (!array) {

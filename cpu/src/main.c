@@ -6,6 +6,7 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
+#include <utils/utils.h>
 #include "ciclo_cpu.h"
 #include "main.h"
 
@@ -13,6 +14,7 @@ t_log* logger;
 
 int cpu_cliente_kernel_memory = -1;
 int cpu_cliente_kernel_scheduler = -1;
+uint32_t pid_en_ejecucion = 0;
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
@@ -53,9 +55,9 @@ int main(int argc, char* argv[]) {
         log_destroy(logger);
         return EXIT_FAILURE;
     }
-    cpu_cliente_kernel_scheduler = fd_kernel_scheduler; 
-
-    log_info(logger, "Conectado a Kernel Scheduler");
+    
+    cpu_cliente_kernel_scheduler = fd_kernel_scheduler;
+    log_info(logger, "## Conectado a Kernel Scheduler");
 
     // Conectar a Kernel Memory
     char* ip_km = config_get_string_value(config, "IP_KERNEL_MEMORY");
@@ -79,76 +81,75 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-    log_info(logger, "Conectado a Kernel Memory");
-
-    // En futuros checkpoints: esperar PID del Kernel Scheduler y comenzar ciclo de instrucción
-    // Las conexiones a Memory Sticks se establecerán cuando Kernel Memory notifique su existencia
-    /* log_info(logger, "CPU %s lista, esperando instrucciones...", id);
-
-    pause(); */
-
     cpu_cliente_kernel_memory = fd_kernel_memory;
+    log_info(logger, "## Conectado a Kernel Memory");
 
-// Esperar PID del Kernel Scheduler
-log_info(logger, "CPU %s esperando PID del Kernel Scheduler...", id);
+    while (1) {
+        log_info(logger, "CPU %s esperando PID del Kernel Scheduler...", id);
 
-int cod_op = recibir_operacion(cpu_cliente_kernel_scheduler);
-if (cod_op != EJECUTAR_PROCESO) {
-    log_error(logger, "Se esperaba EJECUTAR_PROCESO pero llegó: %d", cod_op);
-    liberar_conexion(fd_kernel_scheduler);
-    liberar_conexion(fd_kernel_memory);
-    config_destroy(config);
-    log_destroy(logger);
-    return EXIT_FAILURE;
-}
+        int cod_op = recibir_operacion(cpu_cliente_kernel_scheduler);
+        if (cod_op == -1) {
+            log_info(logger, "KS desconectado, cerrando CPU %s", id);
+            break;
+        }
+        if (cod_op != EJECUTAR_PROCESO) {
+            log_warning(logger, "Se esperaba EJECUTAR_PROCESO pero llegó: %d", cod_op);
+            continue;
+        }
 
-int tamanio_buffer = 0;
-void* buffer_pid = recibir_buffer(&tamanio_buffer, cpu_cliente_kernel_scheduler);
-if (buffer_pid == NULL) {
-    log_error(logger, "Error al recibir PID del KS");
-    liberar_conexion(fd_kernel_scheduler);
-    liberar_conexion(fd_kernel_memory);
-    config_destroy(config);
-    log_destroy(logger);
-    return EXIT_FAILURE;
-}
+        int tamanio_buffer = 0;
+        void* buffer_pid = recibir_buffer(&tamanio_buffer, cpu_cliente_kernel_scheduler);
+        if (buffer_pid == NULL) {
+            log_error(logger, "Error al recibir PID del KS");
+            break;
+        }
 
-// Deserializar PID
-int tam_pid = 0;
-memcpy(&tam_pid, buffer_pid, sizeof(int));
-memcpy(&pid_en_ejecucion, buffer_pid + sizeof(int), tam_pid);
-free(buffer_pid);
+        int desplazamiento = 0;
+        int tam_pid = 0;
+        memcpy(&tam_pid, buffer_pid, sizeof(int));
+        desplazamiento += sizeof(int);
+        memcpy(&pid_en_ejecucion, buffer_pid + desplazamiento, tam_pid);
+        free(buffer_pid);
 
-log_info(logger, "CPU %s - PID recibido: %u - Comenzando ciclo...", id, pid_en_ejecucion);
+        log_info(logger, "CPU %s - PID recibido: %u - Comenzando ciclo...", id, pid_en_ejecucion);
 
-// Ejecutar ciclo de instrucciones
-int motivo_fin = EXIT_PROC;
-while (true) {
-    int resultado = cpu_ejecutar_ciclo();
-    if (resultado == SYSCALL) {
-        log_info(logger, "CPU %s - Syscall detectada, devolviendo proceso al KS", id);
-        motivo_fin = EXIT_PROC;  // por ahora toda syscall termina el proceso
-        break;
+        // Ciclo de instrucción para este proceso
+        while (1) {
+            int resultado = cpu_ejecutar_ciclo();
+
+            if (resultado == RESULTADO_SYSCALL) {
+                // devolver_proceso_al_ks ya fue llamado dentro de ejecutar_instruccion
+                // No enviar nada más acá
+                log_info(logger, "CPU %s - Syscall procesada", id);
+                break;
+            }
+
+            if (resultado == RESULTADO_INT) {
+                log_info(logger, "## Interrupción recibida");
+                // Este es el único caso donde main.c envía DEVOLVER_PROCESO
+                // porque check_interrupt no llama a devolver_proceso_al_ks
+                t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
+                agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
+                agregar_int_a_paquete(pkt, (int)INTERRUPCION);
+                enviar_paquete(pkt, cpu_cliente_kernel_scheduler);
+                eliminar_paquete(pkt);
+                break;
+            }
+
+            if (resultado < 0) {
+                log_error(logger, "CPU %s - Error en ciclo, código %d", id, resultado);
+                // Enviar EXIT al KS para que no quede colgado esperando
+                t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
+                agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
+                agregar_int_a_paquete(pkt, (int)EXIT);
+                enviar_paquete(pkt, cpu_cliente_kernel_scheduler);
+                eliminar_paquete(pkt);
+                break;
+            }
+        }
+        // Volvemos al inicio del while(1) externo a esperar el próximo PID
     }
-    if (resultado == INTERRUPCION) {
-        log_info(logger, "CPU %s - Interrupcion recibida, devolviendo proceso al KS", id);
-        motivo_fin = INTERRUPCION;
-        break;
-    }
-    if (resultado < 0) {
-        log_error(logger, "CPU %s - Error en ciclo, codigo %d", id, resultado);
-        motivo_fin = EXIT_PROC;
-        break;
-    }
-}
-
-// Devolver proceso al Kernel Scheduler con el motivo
-t_paquete* paquete_devolver = crear_paquete(DEVOLVER_PROCESO);
-agregar_int_a_paquete(paquete_devolver, (int)pid_en_ejecucion);
-agregar_int_a_paquete(paquete_devolver, motivo_fin);
-enviar_paquete(paquete_devolver, cpu_cliente_kernel_scheduler);
-eliminar_paquete(paquete_devolver);
-log_info(logger, "CPU %s - Proceso %u devuelto al KS", id, pid_en_ejecucion);
+    
 
     liberar_conexion(fd_kernel_scheduler);
     liberar_conexion(fd_kernel_memory);
