@@ -82,6 +82,7 @@ void* atender_cliente(void* arg) {
             log_info(logger, "## IO %s Conectado", identificador);
             
             interaccion_Io(logger, identificador, client_fd);
+            break;
         default:
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;

@@ -13,8 +13,11 @@
 char* ejecutar_operacion_stdin(int tamaño_pedido, uint32_t pid, t_log* logger) {
     log_info(logger, "## PID: <%u> Inicio de IO", pid);
     
+    char mensaje_ingreso[70];
+
+    snprintf(mensaje_ingreso,sizeof(mensaje_ingreso), "## PID: <%u> Ingrese %d caracteres: ", pid, tamaño_pedido);
     // readline() aloja memoria dinámicamente, así que hay que liberarla después
-    char* input_leido = readline("Ingrese texto por teclado> ");
+    char* input_leido = readline(mensaje_ingreso);
     
     // 2. Preparamos el buffer final (+1 para asegurar siempre el \0 al final)
     char* texto_final = malloc(tamaño_pedido + 1);
@@ -25,8 +28,6 @@ char* ejecutar_operacion_stdin(int tamaño_pedido, uint32_t pid, t_log* logger) 
     // Forzamos el \0 en la última posición por seguridad
     texto_final[tamaño_pedido] = '\0'; 
     
-    // 4. Log obligatorio de la cátedra
-    log_info(logger, "## PID: <%u> %s", pid, texto_final);
     log_info(logger, "## PID: <%u> Fin de IO", pid);
     
     // 5. Liberamos lo que nos dio readline porque ya lo copiamos a nuestro buffer
@@ -55,11 +56,12 @@ void iniciar_interfaz_stdin(int fd_kernel, t_log* logger, t_config* config) {
         // Deserializamos los datos esenciales que mandó el Scheduler
         int* ptr_pid = list_get(paquete, 0);
         int* ptr_tamanio = list_get(paquete, 1);
+        int tamanio_pedido= *ptr_tamanio;
 
         uint32_t pid = (uint32_t)(*ptr_pid);
         
 
-        char* texto_a_enviar = ejecutar_operacion_stdin(tamanio, pid, logger);
+        char* texto_a_enviar = ejecutar_operacion_stdin(tamanio_pedido, pid, logger);
 
         // Armo el paquete y lo mando
         t_paquete* paquete_fin = crear_paquete(IO_FINALIZADA);
@@ -68,10 +70,11 @@ void iniciar_interfaz_stdin(int fd_kernel, t_log* logger, t_config* config) {
         eliminar_paquete(paquete_fin);
         
         // Libero la memoria pedida
-        free(texto_a_enviar)
+        free(texto_a_enviar);
         list_destroy_and_destroy_elements(paquete, free);
         }
         else{
             log_warning(logger, "Operacion desconocida recibida: %d", cod_op);
         }
     }
+}
