@@ -28,102 +28,69 @@ void iniciar_planificacion_largo_plazo(){
 	cola_ready = list_create();
 
 	pthread_t hilo_new_to_ready;
-    pthread_create(&hilo_new_to_ready, NULL, (void*)planificador_new_to_ready, NULL);
+	pthread_create(&hilo_new_to_ready, NULL, planificador_new_to_ready, NULL);
 	pthread_detach(hilo_new_to_ready);
 
     pthread_t hilo_km;
-    pthread_create(&hilo_km, NULL, (void*)planificador_kernel_memory_listener, NULL);
+	pthread_create(&hilo_km, NULL, planificador_kernel_memory_listener, NULL);
     pthread_detach(hilo_km);
 }
 
-void planificador_new_to_ready(){
-	pthread_mutex_lock(&mutex_new);
-	while (!list_is_empty(cola_new)){
-		t_pcb* pcb = list_remove(cola_new, 0);
-		if (pcb){
-			pthread_mutex_lock(&mutex_ready);
-			list_add(cola_ready, pcb);
-			pthread_mutex_unlock(&mutex_ready);
-			log_info(logger, "Proceso pid=%u movido de NEW a READY", pcb->pid);
+void* planificador_new_to_ready(void* _unused){
+	(void)_unused;
+	while (!atomic_load(&bsod_flag)){
+		pthread_mutex_lock(&mutex_new);
+		while (!list_is_empty(cola_new)){
+			t_pcb* pcb = list_remove(cola_new, 0);
+			if (pcb){
+				pthread_mutex_lock(&mutex_ready);
+				list_add(cola_ready, pcb);
+				pthread_mutex_unlock(&mutex_ready);
+				log_info(logger, "Proceso pid=%u movido de NEW a READY", pcb->pid);
+			}
 		}
+		pthread_mutex_unlock(&mutex_new);
+		pthread_cond_broadcast(&cond_ready);
+		sleep(1);
 	}
-	pthread_mutex_unlock(&mutex_new);
-	pthread_cond_broadcast(&cond_ready);
+	return NULL;
+}
+
+static void finalizar_proceso(t_pcb* pcb, const char* motivo){
+	if (!pcb) return;
+	log_info(logger, "## (%u) finalizó su ejecución con motivo de %s", pcb->pid, motivo);
+	free(pcb);
 }
 
 /*
  * finalizar_todos_los_procesos
- * - Itera las colas NEW y READY, libera cada PCB y loguea la finalización.
- * - Se llama cuando se detecta corrupción de memoria para limpiar estado.
+ * - Itera las colas NEW y READY, finaliza cada PCB usando finalizar_proceso.
+ * - Se llama cuando se detecta corrupción de memoria (BSOD).
  */
 static void finalizar_todos_los_procesos(){
-	log_warning(logger, "BSOD: finalizando todos los procesos por corrupción de memoria");
+	log_error(logger, "BSOD: finalizando todos los procesos por corrupción de memoria");
 
 	pthread_mutex_lock(&mutex_new);
 	while (!list_is_empty(cola_new)){
 		t_pcb* pcb = list_remove(cola_new, 0);
-		if (pcb) log_info(logger, "Finalizando proceso (NEW) pid=%u", pcb->pid);
-		free(pcb);
+		finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
 	}
 	pthread_mutex_unlock(&mutex_new);
 
 	pthread_mutex_lock(&mutex_ready);
 	while (!list_is_empty(cola_ready)){
 		t_pcb* pcb = list_remove(cola_ready, 0);
-		if (pcb) log_info(logger, "Finalizando proceso (READY) pid=%u", pcb->pid);
-		free(pcb);
+		finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
 	}
 	pthread_mutex_unlock(&mutex_ready);
 }
 
-
 /*
- * planificador_new_to_ready
- * - Mueve todos los PCBs de la cola NEW a la cola READY.
- * - No realiza comprobaciones de memoria ya que los procesos aún no
- *   tienen memoria asignada según la consigna.
- * - Notifica al planificador de corto plazo mediante `cond_ready`.
- */
-/*void planificador_new_to_ready(){
-	pthread_mutex_lock(&mutex_new);
-	while (!list_is_empty(cola_new)){
-		t_pcb* pcb = list_remove(cola_new, 0);
-		if (pcb){
-			pthread_mutex_lock(&mutex_ready);
-			list_add(cola_ready, pcb);
-			pthread_mutex_unlock(&mutex_ready);
-			log_info(logger, "Proceso pid=%u movido de NEW a READY", pcb->pid);
-		}
-	}
-	pthread_mutex_unlock(&mutex_new);
-	pthread_cond_broadcast(&cond_ready);
-}
+Hilo encargado de escuchar mensajes desde Kernel Memory.
+Por convención, la recepción del byte 'C' indica corrupción de memoria.
+Al recibirlo se activa `bsod_flag`, se finalizan procesos y se termina el scheduler.
 */
-
-/*
- * thread_new_to_ready
- * - Hilo que periódicamente ejecuta `planificador_new_to_ready`.
- * - Se ejecuta hasta que `bsod_flag` se active.
- */
-static void* thread_new_to_ready(void* _unused){
-	(void)_unused;
-	while (!atomic_load(&bsod_flag)){
-		planificador_new_to_ready();
-		sleep(1); // evita busy-wait; frecuencia configurable
-	}
-	return NULL;
-}
-
-
-/*
- * thread_kernel_memory_listener
- * - Hilo encargado de escuchar mensajes desde Kernel Memory.
- * - Por simplicidad se define que la recepción del byte 'C' indica
- *   corrupción de memoria. Al recibirlo se activa `bsod_flag`, se
- *   finalizan procesos y se termina el scheduler.
- * - En implementaciones reales se debería usar un protocolo etiquetado.
- */
-static void* planificador_kernel_memory_listener(void* _unused){
+void* planificador_kernel_memory_listener(void* _unused){
 	(void)_unused;
 	char codigo;
 	while (!atomic_load(&bsod_flag)){
