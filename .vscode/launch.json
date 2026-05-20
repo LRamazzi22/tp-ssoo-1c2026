@@ -8,8 +8,8 @@
       "args": [],
       "stopAtEntry": false,
       "externalConsole": false,
-      "cwd": "/home/utnso/so-commons-library/tp-2026-1c-442/kernel_memory/src",
-      "program": "/home/utnso/so-commons-library/tp-2026-1c-442/kernel_memory/src/build/Debug/outDebug",
+      "cwd": "/home/utnso/so-commons-library/tp-2026-1c-442/kernel_scheduler/src",
+      "program": "/home/utnso/so-commons-library/tp-2026-1c-442/kernel_scheduler/src/build/Debug/outDebug",
       "MIMode": "gdb",
       "miDebuggerPath": "gdb",
       "setupCommands": [

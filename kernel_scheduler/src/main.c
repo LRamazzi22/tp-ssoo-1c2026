@@ -7,6 +7,7 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
+#include <planificador_largo_plazo.h>
 
 t_log* logger;
 int fd_kernel_memory;
@@ -81,6 +82,9 @@ int main(int argc, char* argv[]) {
     }
 
     log_info(logger, "## Conectado a Kernel Memory");
+
+    /* Iniciar la planificación de largo plazo (mueve NEW->READY y escucha KM) */
+    iniciar_planificacion_largo_plazo();
 
     // Iniciar servidor para CPUs e IO
     char* puerto = config_get_string_value(config, "PUERTO_ESCUCHA");
