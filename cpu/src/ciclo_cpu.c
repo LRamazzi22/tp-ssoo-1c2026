@@ -522,12 +522,6 @@ int cpu_ejecutar_ciclo(void) {
         /* ── CHECK INTERRUPT ── */
         /* Chequeamos si el KS nos mando una interrupcion (ej: fin de quantum). */
         if (check_interrupt()) {
-        // Enviar paquete y retornar RESULTADO_INT
-        t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
-        agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
-        agregar_int_a_paquete(pkt, INTERRUPCION);
-        enviar_paquete(pkt, cpu_cliente_kernel_scheduler);
-        eliminar_paquete(pkt);
         return RESULTADO_INT;
         }
     }

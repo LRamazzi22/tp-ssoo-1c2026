@@ -193,7 +193,7 @@ void atender_cpu(int client_fd) {
                 log_info(logger, "## PID: %u - Obtener instrucción: %d - Instrucción: %s", pid, pc, instruccion);
 
                 t_paquete* respuesta = crear_paquete(RESPUESTA_INSTRUCCION);
-                agregar_int_a_paquete(respuesta, (int)strlen(instruccion));
+                //agregar_int_a_paquete(respuesta, (int)strlen(instruccion));
                 agregar_a_paquete(respuesta, instruccion, strlen(instruccion));
                 enviar_paquete(respuesta, client_fd);
                 eliminar_paquete(respuesta);

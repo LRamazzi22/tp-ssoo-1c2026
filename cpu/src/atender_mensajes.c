@@ -14,46 +14,33 @@ void atender_kernel_memory(){
     
     switch(cod_op){
         case RESPUESTA_INSTRUCCION: {
-    int tamanio_buffer = 0;
-    void* buffer = recibir_buffer(&tamanio_buffer, kernel_fd);
-    if (buffer == NULL) {
-        log_error(logger, "No se pudo recibir buffer");
-        exit(EXIT_FAILURE);
-    }
-
-    log_debug(logger, "Buffer recibido - tamanio: %d", tamanio_buffer);
-
-    int desplazamiento = 0;
-
-    // Saltear campo 1 completo (era el int con el tamaño, no lo necesitamos)
-    int tam_campo1 = 0;
-    memcpy(&tam_campo1, buffer + desplazamiento, sizeof(int));
-    desplazamiento += sizeof(int) + tam_campo1;  // saltear tamaño + valor del campo 1
-
-    // Campo 2: el string de la instrucción
-    int tam_string = 0;
-    memcpy(&tam_string, buffer + desplazamiento, sizeof(int));
-    desplazamiento += sizeof(int);
-
-    log_debug(logger, "tam_string leido: %d", tam_string);
-
-    if (tam_string <= 0 || tam_string > 256) {
-        log_error(logger, "tam_string invalido: %d", tam_string);
-        free(buffer);
-        exit(EXIT_FAILURE);
-    }
-
-    char* instruccion = malloc(tam_string + 1);
-    memcpy(instruccion, buffer + desplazamiento, tam_string);
-    instruccion[tam_string] = '\0';
-
-    free(buffer);
-
-    if (instruccion_a_decodificar != NULL) free(instruccion_a_decodificar);
-    instruccion_a_decodificar = instruccion;
-    log_info(logger, "Instrucción recibida: '%s'", instruccion_a_decodificar);
-    break;
-}
+            int tamanio_buffer = 0;
+            void* buffer = recibir_buffer(&tamanio_buffer, kernel_fd);
+            if (buffer == NULL) {
+                log_error(logger, "No se pudo recibir buffer");
+                exit(EXIT_FAILURE);
+            }
+        
+            int desplazamiento = 0;
+            
+            int tam_instruccion = 0;
+            memcpy(&tam_instruccion, buffer + desplazamiento, sizeof(int));
+            desplazamiento += sizeof(int);
+        
+            char* instruccion = malloc(tam_instruccion + 1);
+            memcpy(instruccion, buffer + desplazamiento, tam_instruccion);
+            instruccion[tam_instruccion] = '\0';
+        
+            free(buffer);
+        
+            if (instruccion_a_decodificar != NULL) {
+                free(instruccion_a_decodificar);
+            }
+            instruccion_a_decodificar = instruccion;
+            
+            log_info(logger, "Instrucción recibida: '%s'", instruccion_a_decodificar);
+            break;
+        }
         
         case -1: {
             log_error(logger, "Kernel Memory se desconecto");
@@ -80,6 +67,9 @@ int check_interrupt(void) {
     }
     
     /* op deberia ser el codigo de INTERRUPCION definido en el protocolo */
-    log_info(logger, "## Interrupcion recibida");
-    return 1;
+    if (op == INTERRUPCION_QUANTUM) {  // O el code_op que uses
+        log_info(logger, "## Interrupción recibida");
+        return 1;
+    }
+    return 0;
 }
