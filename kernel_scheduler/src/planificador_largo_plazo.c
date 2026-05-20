@@ -3,7 +3,6 @@
 #include <utils/utils.h>
 #include <commons/collections/list.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -20,8 +19,9 @@ static pthread_mutex_t mutex_new = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cond_ready = PTHREAD_COND_INITIALIZER; // notifica al planificador corto plazo
 
-/* Bandera atómica que indica que ocurrió un BSOD (corrupción de memoria) */
-static atomic_bool bsod_flag = ATOMIC_VAR_INIT(false);
+/* Sincronización para BSOD (corrupción de memoria) */
+static pthread_mutex_t mutex_bsod = PTHREAD_MUTEX_INITIALIZER;
+static bool bsod_flag = false;
 
 void iniciar_planificacion_largo_plazo(){
     cola_new = list_create();
@@ -38,7 +38,10 @@ void iniciar_planificacion_largo_plazo(){
 
 void* planificador_new_to_ready(void* _unused){
 	(void)_unused;
-	while (!atomic_load(&bsod_flag)){
+	pthread_mutex_lock(&mutex_bsod);
+	bool bsod = bsod_flag;
+	pthread_mutex_unlock(&mutex_bsod);
+	while (!bsod){
 		pthread_mutex_lock(&mutex_new);
 		while (!list_is_empty(cola_new)){
 			t_pcb* pcb = list_remove(cola_new, 0);
@@ -52,6 +55,9 @@ void* planificador_new_to_ready(void* _unused){
 		pthread_mutex_unlock(&mutex_new);
 		pthread_cond_broadcast(&cond_ready);
 		sleep(1);
+		pthread_mutex_lock(&mutex_bsod);
+		bsod = bsod_flag;
+		pthread_mutex_unlock(&mutex_bsod);
 	}
 	return NULL;
 }
@@ -93,7 +99,10 @@ Al recibirlo se activa `bsod_flag`, se finalizan procesos y se termina el schedu
 void* planificador_kernel_memory_listener(void* _unused){
 	(void)_unused;
 	char codigo;
-	while (!atomic_load(&bsod_flag)){
+	pthread_mutex_lock(&mutex_bsod);
+	bool bsod = bsod_flag;
+	pthread_mutex_unlock(&mutex_bsod);
+	while (!bsod){
 		ssize_t r = recv(fd_kernel_memory, &codigo, 1, 0);
 		if (r <= 0) {
 			/* desconexión o nada por leer: esperar un poco */
@@ -102,7 +111,10 @@ void* planificador_kernel_memory_listener(void* _unused){
 		}
 		/* Convención: 'C' -> corrupción de memoria */
 		if (codigo == 'C'){
-			atomic_store(&bsod_flag, true);
+			pthread_mutex_lock(&mutex_bsod);
+			bsod_flag = true;
+			bsod = true;
+			pthread_mutex_unlock(&mutex_bsod);
 			log_error(logger, "Notificación de Kernel Memory: corrupción detectada (BSOD)");
 			finalizar_todos_los_procesos();
 			log_error(logger, "Kernel Scheduler finaliza por BSOD");

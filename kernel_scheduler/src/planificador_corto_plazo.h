@@ -1,6 +1,10 @@
 #ifndef PLANIFICADOR_CORTO_PLAZO_H
 #define PLANIFICADOR_CORTO_PLAZO_H
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <commons/config.h>
+#include <utils/utils.h>
 
 void iniciar_planificacion_corto_plazo();
 void algoritmo_fifo();
