@@ -371,19 +371,63 @@ int ejecutar_instruccion (int codigo_instruccion) {
         // ── INSTRUCCIONES CON MEMORIA (aún no implementadas - CP3) ──
         
         case MOV_IN: {
-            log_info(logger, "## PID: %u - Ejecutando: MOV_IN - (mock - CP3)", pid_en_ejecucion);
+            log_info(logger, "## PID: %u - Ejecutando: MOV_IN - %s", pid_en_ejecucion, instruccion_separada[1]);
+            
+            t_paquete* pkt = crear_paquete(SYSCALL_REQUEST);
+            agregar_a_paquete(pkt, "MOV_IN", 6);
+            enviar_paquete(pkt, cpu_cliente_kernel_memory);
+            eliminar_paquete(pkt);
+        
+            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
+            if (cod_op == MENSAJE) {
+                int tamanio = 0;
+                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
+                log_info(logger, "## PID: %u - MOV_IN OK", pid_en_ejecucion);
+                free(buffer);
+            }
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
         
         case MOV_OUT: {
-            log_info(logger, "## PID: %u - Ejecutando: MOV_OUT - (mock - CP3)", pid_en_ejecucion);
+            log_info(logger, "## PID: %u - Ejecutando: MOV_OUT - %s", pid_en_ejecucion, instruccion_separada[1]);
+            
+            t_paquete* pkt = crear_paquete(SYSCALL_REQUEST);
+            agregar_a_paquete(pkt, "MOV_OUT", 7);
+            enviar_paquete(pkt, cpu_cliente_kernel_memory);
+            eliminar_paquete(pkt);
+        
+            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
+            if (cod_op == MENSAJE) {
+                int tamanio = 0;
+                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
+                log_info(logger, "## PID: %u - MOV_OUT OK", pid_en_ejecucion);
+                free(buffer);
+            }
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
         
         case COPY_MEM: {
-            log_info(logger, "## PID: %u - Ejecutando: COPY_MEM - (mock - CP3)", pid_en_ejecucion);
+            log_info(logger, "## PID: %u - Ejecutando: COPY_MEM - %s", pid_en_ejecucion, instruccion_separada[1]);
+            
+            t_paquete* pkt = crear_paquete(OPERACION_IO);
+            enviar_paquete(pkt, cpu_cliente_kernel_memory);
+            eliminar_paquete(pkt);
+            
+            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
+            if (cod_op == MENSAJE) {
+                int tamanio = 0;
+                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
+                
+                // Buffer contiene: [int tamanio_campo][int valor]
+                int desplazamiento = sizeof(int);  // Saltar tamaño del campo
+                int espacio = 0;
+                memcpy(&espacio, buffer + desplazamiento, sizeof(int));
+                
+                log_info(logger, "## PID: %u - Espacio libre: %d bytes", pid_en_ejecucion, espacio);
+                free(buffer);
+            }
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
