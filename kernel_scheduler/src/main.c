@@ -133,6 +133,10 @@ int main(int argc, char* argv[]) {
 
     /* Iniciar la planificación de largo plazo (mueve NEW->READY y escucha KM) */
     iniciar_planificacion_largo_plazo();
+    //    
+    crear_proceso_nuevo(argv[2],0);
+
+
     // Avisar a KM qué archivo ejecuta el PID 0
     char* path_proceso = argv[2];   // el segundo argumento del KS
     t_paquete* paquete_proceso = crear_paquete(REGISTRAR_PROCESO);

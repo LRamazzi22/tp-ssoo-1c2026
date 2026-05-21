@@ -83,6 +83,7 @@ typedef enum {
 typedef struct {
     uint32_t pid;
     psw psw;
+    int prioridad;
 }t_pcb;
 
 typedef struct{
