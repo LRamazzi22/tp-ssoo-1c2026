@@ -21,21 +21,31 @@ void atender_kernel_memory(){
                 exit(EXIT_FAILURE);
             }
         
+            log_debug(logger, "Buffer recibido - tamanio: %d", tamanio_buffer);
+        
             int desplazamiento = 0;
             
-            int tam_instruccion = 0;
-            memcpy(&tam_instruccion, buffer + desplazamiento, sizeof(int));
+            // Leer tamaño de la instrucción
+            int tam_string = 0;
+            memcpy(&tam_string, buffer + desplazamiento, sizeof(int));
             desplazamiento += sizeof(int);
-        
-            char* instruccion = malloc(tam_instruccion + 1);
-            memcpy(instruccion, buffer + desplazamiento, tam_instruccion);
-            instruccion[tam_instruccion] = '\0';
-        
-            free(buffer);
-        
-            if (instruccion_a_decodificar != NULL) {
-                free(instruccion_a_decodificar);
+            
+            log_debug(logger, "tam_string leido: %d", tam_string);
+            
+            if (tam_string <= 0 || tam_string > 256) {
+                log_error(logger, "tam_string invalido: %d", tam_string);
+                free(buffer);
+                exit(EXIT_FAILURE);
             }
+            
+            // Leer la instrucción
+            char* instruccion = malloc(tam_string + 1);
+            memcpy(instruccion, buffer + desplazamiento, tam_string);
+            instruccion[tam_string] = '\0';
+            
+            free(buffer);
+            
+            if (instruccion_a_decodificar != NULL) free(instruccion_a_decodificar);
             instruccion_a_decodificar = instruccion;
             
             log_info(logger, "Instrucción recibida: '%s'", instruccion_a_decodificar);
