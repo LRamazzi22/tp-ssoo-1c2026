@@ -29,7 +29,8 @@ typedef enum{
     OPERACION_IO,
     ACTUALIZAR_CONTEXTO,
     PEDIR_CONTEXTO,
-    INTERRUPCION_QUANTUM
+    INTERRUPCION_QUANTUM,
+    IO_FINALIZADA
 } op_code;
 
 typedef enum{
@@ -132,6 +133,7 @@ void terminar_programa(t_log* logger_destruir, t_config* config_destruir);
 void enviar_mensaje(char* mensaje, int socket_cliente);
 t_paquete* crear_paquete(int codigo_de_operacion);
 void agregar_int_a_paquete(t_paquete* paquete, int num);
+void agregar_string_a_paquete(t_paquete *paquete, char *string);
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
 void enviar_paquete(t_paquete* paquete, int socket_cliente);
 

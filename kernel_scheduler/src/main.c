@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <IoManager.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
@@ -7,6 +8,7 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
+#include <planificador_largo_plazo.h>
 #include <utils/utils.h>
 #include <errno.h>
 
@@ -77,15 +79,15 @@ void* atender_cliente(void* arg) {
             break;
         }
 
-        case MODULO_IO:
+        case MODULO_IO: {
             log_info(logger, "## IO %s Conectado", identificador);
-            char buf2;
-            while (recv(client_fd, &buf2, 1, 0) > 0);
+            
+            interaccion_Io(logger, identificador, client_fd);
             break;
-
         default:
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;
+        }
     }
 
     liberar_conexion(client_fd);
@@ -129,6 +131,8 @@ int main(int argc, char* argv[]) {
 
     log_info(logger, "## Conectado a Kernel Memory");
 
+    /* Iniciar la planificación de largo plazo (mueve NEW->READY y escucha KM) */
+    iniciar_planificacion_largo_plazo();
     // Avisar a KM qué archivo ejecuta el PID 0
     char* path_proceso = argv[2];   // el segundo argumento del KS
     t_paquete* paquete_proceso = crear_paquete(REGISTRAR_PROCESO);
