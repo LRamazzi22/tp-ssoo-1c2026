@@ -13,14 +13,13 @@ extern pthread_mutex_t mutex_ready;
 extern pthread_cond_t cond_ready;
 extern int cpu_socket_global; // Se usa para verificar si la cpu esta conectada
 
-void iniciar_planificacion_corto_plazo(){
+char algoritmo[6];
+
+void iniciar_planificacion_corto_plazo(char* algoritmo_elegido){
+    strcpy(algoritmo, algoritmo_elegido);
     pthread_t hilo_pcp;
     pthread_create(&hilo_pcp, NULL, hilo_planificador_corto_plazo, NULL);
     pthread_detach(hilo_pcp);
-}
-
-void algoritmo_fifo(){
-
 }
 
 void algoritmo_round_robin(){
@@ -39,19 +38,30 @@ void* hilo_planificador_corto_plazo(void* _unused) {
             pthread_cond_wait(&cond_ready, &mutex_ready);
         }
 
-        // --- ALGORITMO FIFO ---
-        // Sacamos siempre el elemento 0 (el primero que entró)
-        t_pcb* pcb_a_ejecutar = list_remove(cola_ready, 0);
+       
+        t_pcb* pcb_a_ejecutar = NULL;
+
+        if (strcmp(algoritmo, "FIFO") == 0) {
+            pcb_a_ejecutar = list_remove(cola_ready, 0); 
+        } 
+        else if (strcmp(algoritmo, "RR") == 0) {
+            // algoritmo_round_robin();
+        } 
+        else if (strcmp(algoritmo, "CMN") == 0) {
+            // algoritmo_colas_multinivel();
+        } 
+        else {
+            log_error(logger, "Algoritmo de planificacion no reconocido: %s", algoritmo);
+        }
         pthread_mutex_unlock(&mutex_ready);
 
         while(cpu_socket_global == -1) {
             usleep(50000); // Esperamos 50ms para no quemar el procesador
         }
 
-        // Cambio de estado
-        pcb_a_ejecutar->psw = EXEC;
+        pcb_a_ejecutar->estado = EXEC;
         
-        // Log OBLIGATORIO del TP
+        
         log_info(logger, "## (%u) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
 
         // Le mandamos el PID a la CPU para que arranque a ejecutar

@@ -6,7 +6,7 @@
 #include <commons/config.h>
 #include <utils/utils.h>
 
-void iniciar_planificacion_corto_plazo();
+iniciar_planificacion_corto_plazo(char* algoritmo_elegido);
 void algoritmo_fifo();
 void algoritmo_round_robin();
 void algoritmo_colas_multinivel();

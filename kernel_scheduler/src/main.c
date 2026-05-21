@@ -36,6 +36,7 @@ void* atender_cliente(void* arg) {
             cpu_socket_global = client_fd;
 
             // Mandar PID 0 a la CPU para que empiece a ejecutar
+            // Verificar si es necesario, ya se realiza con el planificador
            /*  t_paquete* paquete_pid = crear_paquete(EJECUTAR_PROCESO);
             agregar_int_a_paquete(paquete_pid, 0);  // PID = 0
             enviar_paquete(paquete_pid, client_fd);
@@ -91,7 +92,7 @@ void* atender_cliente(void* arg) {
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;
         }
-    }
+    
 
     liberar_conexion(client_fd);
     return NULL;
@@ -115,6 +116,7 @@ int main(int argc, char* argv[]) {
     // Conectar a Kernel Memory (debe estar iniciado antes)
     char* ip_km = config_get_string_value(config, "IP_KERNEL_MEMORY");
     char* puerto_km = config_get_string_value(config, "PUERTO_KERNEL_MEMORY");
+    char* algoritmo_planificador = config_get_string_value(config, "PLANIFICATION_ALGORITHM");
 
     fd_kernel_memory = crear_conexion(logger, ip_km, puerto_km);
     if (fd_kernel_memory == -1) {
@@ -136,7 +138,7 @@ int main(int argc, char* argv[]) {
 
     /* Iniciar la planificación de largo plazo (mueve NEW->READY y escucha KM) */
     iniciar_planificacion_largo_plazo();
-    iniciar_planificacion_corto_plazo
+    iniciar_planificacion_corto_plazo(algoritomo_planificador);
     //    
     crear_proceso_nuevo(argv[2],0);
 
