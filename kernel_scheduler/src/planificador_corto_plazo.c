@@ -12,8 +12,13 @@ extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
 extern pthread_cond_t cond_ready;
 extern int cpu_socket_global; // Se usa para verificar si la cpu esta conectada
-
+extern int quantum_global;
 char algoritmo[6];
+// Struct para ver en el cpu esta cada proceso y poder tirar la interrupcion
+typedef struct {
+    uint32_t pid;
+    int socket_cpu;
+} t_args_quantum;
 
 void iniciar_planificacion_corto_plazo(char* algoritmo_elegido){
     strcpy(algoritmo, algoritmo_elegido);
@@ -22,8 +27,28 @@ void iniciar_planificacion_corto_plazo(char* algoritmo_elegido){
     pthread_detach(hilo_pcp);
 }
 
-void algoritmo_round_robin(){
+void* hilo_cronometro_quantum(void* args) {
+    t_args_quantum* argumentos = (t_args_quantum*) args;
+    uint32_t pid_a_interrumpir = argumentos->pid;
+    int socket_cpu = argumentos->socket_cpu;
+    free(argumentos); // Liberamos la memoria del struct que pasamos
 
+    // usleep espera microsegundos, así que multiplicamos el quantum (ms) por 1000
+    usleep(quantum_global * 1000);
+
+    // TODO: Acá idealmente deberías chequear si el PID sigue ejecutando
+    // (con una variable global `pid_en_ejecucion` por ejemplo).
+    // Si ya hizo un EXIT o una IO antes de que termine el quantum, no mandamos nada.
+
+    // Si sigue ejecutando, le mandamos el hachazo:
+    t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
+    agregar_int_a_paquete(paquete_interrupcion, pid_a_interrumpir);
+    enviar_paquete(paquete_interrupcion, socket_cpu);
+    eliminar_paquete(paquete_interrupcion);
+
+    log_debug(logger, "Interrupción de fin de quantum enviada al PID %u", pid_a_interrumpir);
+
+    return NULL;
 }
 
 void algoritmo_colas_multinivel(){
@@ -45,7 +70,13 @@ void* hilo_planificador_corto_plazo(void* _unused) {
             pcb_a_ejecutar = list_remove(cola_ready, 0); 
         } 
         else if (strcmp(algoritmo, "RR") == 0) {
-            // algoritmo_round_robin();
+            t_args_quantum* args = malloc(sizeof(t_args_quantum));
+            args->pid = pcb_a_ejecutar->pid;
+            args->socket_cpu = cpu_socket_global;
+
+            pthread_t hilo_quantum;
+            pthread_create(&hilo_quantum, NULL, hilo_cronometro_quantum, args);
+            pthread_detach(hilo_quantum);
         } 
         else if (strcmp(algoritmo, "CMN") == 0) {
             // algoritmo_colas_multinivel();

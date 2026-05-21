@@ -32,6 +32,7 @@ pthread_cond_t cond_ready = PTHREAD_COND_INITIALIZER; // notifica al planificado
 static pthread_mutex_t mutex_bsod = PTHREAD_MUTEX_INITIALIZER;
 static bool bsod_flag = false;
 
+
 void iniciar_planificacion_largo_plazo(){
     cola_new = list_create();
 	cola_ready = list_create();
