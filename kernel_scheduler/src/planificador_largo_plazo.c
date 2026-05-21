@@ -1,10 +1,19 @@
-#include <planificador_largo_plazo.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
 
-#include <utils/utils.h>
-#include <commons/collections/list.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <sys/socket.h>
-#include <unistd.h>
+
+#include <commons/collections/list.h>
+#include <commons/log.h>
+
+#include <planificador_largo_plazo.h>
+#include <utils/utils.h>
+
+
+
 
 /* Logger y descriptor del socket con Kernel Memory (definidos en main.c) */
 extern t_log* logger;
@@ -123,4 +132,15 @@ void* planificador_kernel_memory_listener(void* _unused){
 		}
 	}
 	return NULL;
+}
+
+void crear_proceso_nuevo(char* path_instrucciones, uint32_t pid){
+	t_pcb* nuevo_pcb = malloc(sizeof(t_pcb));
+	nuevo_pcb->pid = pid;
+
+	log_info(logger, "## (%u) Se crea el proceso Estado: NEW", pid);
+
+	pthread_mutex_lock(&mutex_new);
+	list_add(cola_new, nuevo_pcb);
+	pthread_mutex_unlock(&mutex_new);
 }

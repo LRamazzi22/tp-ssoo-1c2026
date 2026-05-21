@@ -6,7 +6,7 @@
       "type": "cppdbg",
       "request": "launch",
       "program": "${workspaceFolder}/bin/${workspaceFolderBasename}",
-      "args": [],
+      "args": ["kernel_scheduler.config", "/home/utnso/scripts/proceso_inicial.pseudo"],
       "stopAtEntry": false,
       "cwd": "${workspaceFolder}",
       "environment": [],
