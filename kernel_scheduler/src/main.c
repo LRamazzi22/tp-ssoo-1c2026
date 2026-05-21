@@ -9,11 +9,13 @@
 #include <utils/sockets.h>
 #include <utils/protocol.h>
 #include <planificador_largo_plazo.h>
+#include <planificador_corto_plazo.h>
 #include <utils/utils.h>
 #include <errno.h>
 
 t_log* logger;
 int fd_kernel_memory;
+int cpu_socket_global = -1;
 
 void* atender_cliente(void* arg) {
     int client_fd = *(int*)arg;
@@ -31,13 +33,14 @@ void* atender_cliente(void* arg) {
     switch (tipo) {
         case MODULO_CPU: {
             log_info(logger, "## CPU %s Conectada", identificador);
+            cpu_socket_global = client_fd;
 
             // Mandar PID 0 a la CPU para que empiece a ejecutar
-            t_paquete* paquete_pid = crear_paquete(EJECUTAR_PROCESO);
+           /*  t_paquete* paquete_pid = crear_paquete(EJECUTAR_PROCESO);
             agregar_int_a_paquete(paquete_pid, 0);  // PID = 0
             enviar_paquete(paquete_pid, client_fd);
             eliminar_paquete(paquete_pid);
-            log_info(logger, "## PID: 0 enviado a CPU %s", identificador);
+            log_info(logger, "## PID: 0 enviado a CPU %s", identificador); */
 
             // Esperar que la CPU devuelva el proceso cuando termina
             while (1) {
@@ -78,12 +81,12 @@ void* atender_cliente(void* arg) {
             }
             break;
         }
-
         case MODULO_IO: {
             log_info(logger, "## IO %s Conectado", identificador);
             
             interaccion_Io(logger, identificador, client_fd);
             break;
+        }
         default:
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;
@@ -133,6 +136,7 @@ int main(int argc, char* argv[]) {
 
     /* Iniciar la planificación de largo plazo (mueve NEW->READY y escucha KM) */
     iniciar_planificacion_largo_plazo();
+    iniciar_planificacion_corto_plazo
     //    
     crear_proceso_nuevo(argv[2],0);
 
