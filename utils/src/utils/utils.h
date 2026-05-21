@@ -27,6 +27,9 @@ typedef enum{
     SYSCALL_REQUEST,
     INTERRUPCION_REQUEST,
     OPERACION_IO,
+    ACTUALIZAR_CONTEXTO,
+    PEDIR_CONTEXTO,
+    INTERRUPCION_QUANTUM,
     IO_FINALIZADA
 } op_code;
 
@@ -39,6 +42,12 @@ typedef enum{
     SUSP_READY,
     SUSP_BLOCK
 } psw;
+
+typedef enum {
+    EXIT = 1,
+    INTERRUPCION = 2,
+    SYSCALL_REQUEST_CODE = 3
+} t_motivo_devolucion;
 
 typedef struct{
     uint32_t PC; //program counter
@@ -77,14 +86,21 @@ typedef enum {
 } t_nombre_instruccion;
 
 #define SEGUIR_EJECUTANDO  0
-#define SYSCALL            2
-#define INTERRUPCION       3
+#define RESULTADO_SYSCALL  2
+#define RESULTADO_INT      3
 
 typedef struct {
     uint32_t pid;
-    psw psw;
-    int prioridad;
-}t_pcb;
+    psw estado;
+    uint32_t prioridad;                // Para CMN
+    t_registros_cpu registros;         // Contexto
+    uint32_t quantum_restante;         // Para RR
+    uint32_t tiempo_bloqueado;         // Para SUSPENSION_TIMEOUT
+    t_list* mutexes_tomados;           // Lista de nombres de mutex
+    time_t tiempo_creacion;            // Para FIFO
+    time_t tiempo_entrada_block;       // Para SUSPENSION_TIMEOUT
+    int motivo_devolucion;             // EXIT_PROC, INTERRUPCION, etc
+} t_pcb;
 
 typedef struct{
     uint32_t pid;
@@ -103,6 +119,11 @@ typedef struct
 	op_code codigo_operacion;
 	t_buffer* buffer;
 } t_paquete;
+
+t_pcb* pcb_crear(uint32_t pid, uint32_t prioridad);
+void pcb_destruir(t_pcb* pcb);
+void pcb_cambiar_estado(t_pcb* pcb, psw nuevo_estado);
+const char* pcb_nombre_estado(psw estado);
 
 void saludar(char* quien);
 t_config* iniciar_config(char* ruta);

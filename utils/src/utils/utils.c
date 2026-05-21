@@ -1,4 +1,76 @@
 #include "utils.h"
+#include <time.h>
+
+t_pcb* pcb_crear(uint32_t pid, uint32_t prioridad) {
+    t_pcb* pcb = (t_pcb*)malloc(sizeof(t_pcb));
+    if (pcb == NULL) {
+        return NULL;
+    }
+
+    memset(pcb, 0, sizeof(t_pcb));
+
+    pcb->pid = pid;
+    pcb->prioridad = prioridad;
+    pcb->estado = NEW;
+    memset(&pcb->registros, 0, sizeof(t_registros_cpu));
+    pcb->quantum_restante = 0xFFFFFFFF;
+    pcb->tiempo_creacion = time(NULL);
+    pcb->tiempo_entrada_block = 0;
+    pcb->mutexes_tomados = list_create();
+
+    return pcb;
+}
+
+void pcb_destruir(t_pcb* pcb) {
+    if (pcb == NULL) {
+        return;
+    }
+
+    if (pcb->mutexes_tomados != NULL) {
+        list_destroy_and_destroy_elements(pcb->mutexes_tomados, free);
+    }
+
+    free(pcb);
+}
+
+void pcb_cambiar_estado(t_pcb* pcb, psw nuevo_estado) {
+    if (pcb == NULL) {
+        return;
+    }
+
+    psw estado_anterior = pcb->estado;
+    pcb->estado = nuevo_estado;
+
+    if (logger != NULL) {
+        log_info(logger, "## (%u) Pasa del estado %s al estado %s",
+                 pcb->pid,
+                 pcb_nombre_estado(estado_anterior),
+                 pcb_nombre_estado(nuevo_estado));
+    }
+
+    if (nuevo_estado == BLOCK) {
+        pcb->tiempo_entrada_block = time(NULL);
+    }
+}
+
+static const char* NOMBRES_ESTADO[] = {
+    [NEW] = "NEW",
+    [READY] = "READY",
+    [EXEC] = "EXEC",
+    [BLOCK] = "BLOCK",
+    [EXIT_PROCESS] = "EXIT",
+    [SUSP_READY] = "SUSP_READY",
+    [SUSP_BLOCK] = "SUSP_BLOCK"
+};
+
+
+const char* pcb_nombre_estado(psw estado) {
+    if (estado >= 0 && estado <= SUSP_BLOCK) {
+        return NOMBRES_ESTADO[estado];
+    }
+    return "UNKNOWN";
+}
+
 
 void saludar(char *quien)
 {

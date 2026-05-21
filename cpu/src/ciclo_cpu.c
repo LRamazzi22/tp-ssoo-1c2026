@@ -6,12 +6,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#define SEGUIR_EJECUTANDO 0
-#define SIN_MEMORIA 1
 
 static t_registros_cpu registros_cpu = {0};
 static t_registros_cpu* los_registros_de_la_cpu = &registros_cpu;
-uint32_t pid_en_ejecucion = 0;
+extern uint32_t pid_en_ejecucion;
 
 static void liberar_string_array(char** array) {
     if (!array) {
@@ -107,6 +105,18 @@ static bool escribir_registro_uint32(const char* nombre_registro, uint32_t valor
     }
 
     return true;
+}
+
+static void devolver_proceso_al_ks(int motivo, const char* param1, const char* param2) {
+    t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
+    agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
+    agregar_int_a_paquete(pkt, motivo);
+    if (param1 && param1[0] != '\0')
+        agregar_a_paquete(pkt, (void*)param1, strlen(param1) + 1);
+    if (param2 && param2[0] != '\0')
+        agregar_a_paquete(pkt, (void*)param2, strlen(param2) + 1);
+    enviar_paquete(pkt, cpu_cliente_kernel_scheduler);
+    eliminar_paquete(pkt);
 }
 
 void fetch(int programCounter){
@@ -242,7 +252,8 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MUTEX_CREATE - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_CREATE", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
@@ -254,7 +265,8 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MUTEX_LOCK - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_LOCK", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
@@ -266,7 +278,8 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MUTEX_UNLOCK - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_UNLOCK", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
@@ -278,7 +291,8 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MEM_ALLOC - %s %s", 
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_ALLOC", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
@@ -290,7 +304,8 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: MEM_FREE - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_FREE", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
@@ -302,7 +317,8 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: SLEEP - %s", 
                      pid_en_ejecucion, instruccion_separada[1]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "SLEEP", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
@@ -314,7 +330,8 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: STDOUT - %s %s", 
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
@@ -326,7 +343,8 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: STDIN - %s %s", 
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
@@ -338,32 +356,78 @@ int ejecutar_instruccion (int codigo_instruccion) {
             }
             log_info(logger, "## PID: %u - Ejecutando: INIT_PROC - %s %s", 
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            resultado = SYSCALL;
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "INIT_PROC", instruccion_separada[1]);
+            resultado = RESULTADO_SYSCALL;
             break;
         }
         
         case EXIT_PROC: {
             log_info(logger, "## PID: %u - Ejecutando: EXIT -", pid_en_ejecucion);
-            resultado = SYSCALL;  // EXIT es tratado como syscall
+            devolver_proceso_al_ks((int)EXIT, "EXIT", "");
+            resultado = RESULTADO_SYSCALL;
             break;
         }
  
         // ── INSTRUCCIONES CON MEMORIA (aún no implementadas - CP3) ──
         
         case MOV_IN: {
-            log_info(logger, "## PID: %u - Ejecutando: MOV_IN - (mock - CP3)", pid_en_ejecucion);
+            log_info(logger, "## PID: %u - Ejecutando: MOV_IN - %s", pid_en_ejecucion, instruccion_separada[1]);
+            
+            t_paquete* pkt = crear_paquete(SYSCALL_REQUEST);
+            agregar_a_paquete(pkt, "MOV_IN", 6);
+            enviar_paquete(pkt, cpu_cliente_kernel_memory);
+            eliminar_paquete(pkt);
+        
+            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
+            if (cod_op == MENSAJE) {
+                int tamanio = 0;
+                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
+                log_info(logger, "## PID: %u - MOV_IN OK", pid_en_ejecucion);
+                free(buffer);
+            }
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
         
         case MOV_OUT: {
-            log_info(logger, "## PID: %u - Ejecutando: MOV_OUT - (mock - CP3)", pid_en_ejecucion);
+            log_info(logger, "## PID: %u - Ejecutando: MOV_OUT - %s", pid_en_ejecucion, instruccion_separada[1]);
+            
+            t_paquete* pkt = crear_paquete(SYSCALL_REQUEST);
+            agregar_a_paquete(pkt, "MOV_OUT", 7);
+            enviar_paquete(pkt, cpu_cliente_kernel_memory);
+            eliminar_paquete(pkt);
+        
+            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
+            if (cod_op == MENSAJE) {
+                int tamanio = 0;
+                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
+                log_info(logger, "## PID: %u - MOV_OUT OK", pid_en_ejecucion);
+                free(buffer);
+            }
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
         
         case COPY_MEM: {
-            log_info(logger, "## PID: %u - Ejecutando: COPY_MEM - (mock - CP3)", pid_en_ejecucion);
+            log_info(logger, "## PID: %u - Ejecutando: COPY_MEM - %s", pid_en_ejecucion, instruccion_separada[1]);
+            
+            t_paquete* pkt = crear_paquete(OPERACION_IO);
+            enviar_paquete(pkt, cpu_cliente_kernel_memory);
+            eliminar_paquete(pkt);
+            
+            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
+            if (cod_op == MENSAJE) {
+                int tamanio = 0;
+                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
+                
+                // Buffer contiene: [int tamanio_campo][int valor]
+                int desplazamiento = sizeof(int);  // Saltar tamaño del campo
+                int espacio = 0;
+                memcpy(&espacio, buffer + desplazamiento, sizeof(int));
+                
+                log_info(logger, "## PID: %u - Espacio libre: %d bytes", pid_en_ejecucion, espacio);
+                free(buffer);
+            }
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
@@ -498,16 +562,14 @@ int cpu_ejecutar_ciclo(void) {
     /* Si la instruccion NO modifico el PC, sumamos 1 */
     if (resultado == SEGUIR_EJECUTANDO) {
         los_registros_de_la_cpu->PC += 1;
+
+        /* ── CHECK INTERRUPT ── */
+        /* Chequeamos si el KS nos mando una interrupcion (ej: fin de quantum). */
+        if (check_interrupt()) {
+        return RESULTADO_INT;
+        }
     }
 
-    /* ── CHECK INTERRUPT ── */
-    /* Chequeamos si el KS nos mando una interrupcion (ej: fin de quantum).
-       Como en CP2 no hay RR todavia, simplemente chequeamos sin bloquear. */
-    if (check_interrupt()) {
-        log_info(logger, "## Interrupcion recibida");
-        /* Devolver proceso al KS con motivo INTERRUPCION */
-        return INTERRUPCION;
-    }
 
     return resultado;
 }
