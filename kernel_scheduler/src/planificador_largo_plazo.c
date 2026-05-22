@@ -21,12 +21,12 @@ extern int fd_kernel_memory;
 
 /* Colas de procesos: NEW y READY */
 static t_list* cola_new;   // lista de t_pcb* en estado NEW
-static t_list* cola_ready; // lista de t_pcb* en estado READY
+t_list* cola_ready; // lista de t_pcb* en estado READY
 
 /* Sincronización para acceso concurrente a las colas */
 static pthread_mutex_t mutex_new = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cond_ready = PTHREAD_COND_INITIALIZER; // notifica al planificador corto plazo
+pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t cond_ready = PTHREAD_COND_INITIALIZER; // notifica al planificador corto plazo
 
 /* Sincronización para BSOD (corrupción de memoria) */
 static pthread_mutex_t mutex_bsod = PTHREAD_MUTEX_INITIALIZER;

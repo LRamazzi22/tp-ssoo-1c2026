@@ -1,5 +1,5 @@
 #include <planificador_corto_plazo.h>
-
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
@@ -8,6 +8,7 @@
 #include <utils/utils.h>
 
 extern t_log* logger;
+<<<<<<< HEAD
 
 typedef enum {
     PLAN_FIFO,
@@ -53,6 +54,17 @@ static t_proceso_corto* proceso_crear(t_pcb* pcb, uint32_t prioridad){
     proceso->prioridad = prioridad;
     proceso->quantum_restante = quantum_default;
     return proceso;
+=======
+extern t_list* cola_ready;
+extern pthread_mutex_t mutex_ready;
+extern pthread_cond_t cond_ready;
+extern int cpu_socket_global; // Se usa para verificar si la cpu esta conectada
+
+void iniciar_planificacion_corto_plazo(){
+    pthread_t hilo_pcp;
+    pthread_create(&hilo_pcp, NULL, hilo_planificador_corto_plazo, NULL);
+    pthread_detach(hilo_pcp);
+>>>>>>> checkpoint_2
 }
 
 static void proceso_destruir(t_proceso_corto* proceso){
@@ -72,6 +84,7 @@ static t_mutex_planificador* buscar_mutex(const char* nombre){
     return NULL;
 }
 
+<<<<<<< HEAD
 static t_mutex_planificador* crear_mutex(const char* nombre){
     t_mutex_planificador* mutex = malloc(sizeof(t_mutex_planificador));
     if (!mutex) return NULL;
@@ -265,3 +278,43 @@ void planificador_cambiar_prioridad(uint32_t pid, uint32_t nueva_prioridad){
         cambiar_prioridad_proceso_interno(proceso_ejecutando, nueva_prioridad);
     }
 }
+=======
+}
+
+void* hilo_planificador_corto_plazo(void* _unused) {
+    while(1) {
+        pthread_mutex_lock(&mutex_ready);
+        
+        while(list_is_empty(cola_ready)) {
+            pthread_cond_wait(&cond_ready, &mutex_ready);
+        }
+
+        // --- ALGORITMO FIFO ---
+        // Sacamos siempre el elemento 0 (el primero que entró)
+        t_pcb* pcb_a_ejecutar = list_remove(cola_ready, 0);
+        pthread_mutex_unlock(&mutex_ready);
+
+        while(cpu_socket_global == -1) {
+            usleep(50000); // Esperamos 50ms para no quemar el procesador
+        }
+
+        // Cambio de estado
+        pcb_a_ejecutar->psw = EXEC;
+        
+        // Log OBLIGATORIO del TP
+        log_info(logger, "## (%u) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
+
+        // Le mandamos el PID a la CPU para que arranque a ejecutar
+        t_paquete* paquete_cpu = crear_paquete(EJECUTAR_PROCESO);
+        agregar_int_a_paquete(paquete_cpu, pcb_a_ejecutar->pid);
+        
+        enviar_paquete(paquete_cpu, cpu_socket_global);
+        eliminar_paquete(paquete_cpu);
+        
+        // NOTA: Acá el hilo de corto plazo frena. No puede mandar otro proceso 
+        // hasta que la CPU le devuelva el actual.
+        // La lógica de recepción la vamos a manejar en el atender_cliente del main.
+    }
+    return NULL;
+}
+>>>>>>> checkpoint_2
