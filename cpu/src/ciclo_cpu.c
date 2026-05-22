@@ -370,7 +370,10 @@ int ejecutar_instruccion (int codigo_instruccion) {
         case MOV_IN:
         case MOV_OUT:
         case COPY_MEM: {
-            log_info(logger, "## PID: %u - Ejecutando: %s (sin memoria en CP2)", pid_en_ejecucion, instruccion_separada[0]);
+            log_info(logger, "## PID: %u - Ejecutando: %s - %s",
+                     pid_en_ejecucion,
+                     instruccion_separada[0],
+                     instruccion_separada[1] ? instruccion_separada[1] : "");
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
