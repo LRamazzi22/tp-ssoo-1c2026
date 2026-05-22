@@ -4,6 +4,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <semaphore.h>
 #include <commons/log.h>
 #include <commons/config.h>
 #include <utils/sockets.h>
@@ -21,6 +22,7 @@ t_pcb* pcb_en_ejecucion = NULL;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
 extern pthread_cond_t cond_ready;
+t_sem sem_cpu_libre;
 
 void* atender_cliente(void* arg) {
     int client_fd = *(int*)arg;
@@ -84,6 +86,7 @@ void* atender_cliente(void* arg) {
                     if (motivo == EXIT_PROC) {
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
                         free(pcb_en_ejecucion);
+                        sem_post(&sem_cpu_libre);
                         pcb_en_ejecucion = NULL;
                     }
                     else if (motivo == MOTIVO_FIN_QUANTUM){
@@ -94,7 +97,7 @@ void* atender_cliente(void* arg) {
                         pthread_mutex_unlock(&mutex_ready);
 
                         pthread_cond_broadcast(&cond_ready);
-
+                        sem_post(&sem_cpu_libre);
                         pcb_en_ejecucion = NULL;
                     }
                 }
@@ -156,6 +159,7 @@ int main(int argc, char* argv[]) {
 
     log_info(logger, "## Conectado a Kernel Memory");
 
+    sem_init(&sem_cpu_libre, 0, 1); // El 1 es porque estoy testeando con un solo CPU
     /* Iniciar la planificación de largo plazo (mueve NEW->READY y escucha KM) */
     iniciar_planificacion_largo_plazo();
     iniciar_planificacion_corto_plazo(algoritmo_planificador);

@@ -14,6 +14,7 @@ extern pthread_cond_t cond_ready;
 extern int cpu_socket_global; // Se usa para verificar si la cpu esta conectada
 extern int quantum_global;
 extern t_pcb* pcb_en_ejecucion;
+extern t_sem sem_cpu_libre;
 char algoritmo[6];
 // Struct para ver en el cpu esta cada proceso y poder tirar la interrupcion
 typedef struct {
@@ -58,6 +59,7 @@ void algoritmo_colas_multinivel(){
 
 void* hilo_planificador_corto_plazo(void* _unused) {
     while(1) {
+        sem_wait(&sem_cpu_libre);
         pthread_mutex_lock(&mutex_ready);
         
         while(list_is_empty(cola_ready)) {
@@ -91,6 +93,12 @@ void* hilo_planificador_corto_plazo(void* _unused) {
         while(cpu_socket_global == -1) {
             usleep(50000); // Esperamos 50ms para no quemar el procesador
         }
+
+        if (pcb_a_ejecutar == NULL) {
+            sem_post(&sem_cpu_libre); // Si falló algo, devolvemos la CPU
+            sleep(1);
+            continue;
+        }   
 
         pcb_a_ejecutar->estado = EXEC;
 
