@@ -141,6 +141,33 @@ bool mutex_manager_unlock(uint32_t pid, const char* nombre) {
     return true;
 }
 
+void mutex_manager_quitar_de_colas_de_espera(t_pcb* pcb) {
+    if (pcb == NULL) return;
+
+    pthread_mutex_lock(&mutex_lista);
+    if (lista_mutex == NULL) {
+        pthread_mutex_unlock(&mutex_lista);
+        return;
+    }
+
+    // Vaciamos cada cola en una temporal y reencolamos sin el pcb objetivo
+    for (int i = 0; i < list_size(lista_mutex); i++) {
+        t_mutex* m = list_get(lista_mutex, i);
+        if (m->procesos_esperando == NULL) continue;
+
+        t_queue* nueva = queue_create();
+        while (!queue_is_empty(m->procesos_esperando)) {
+            t_pcb* candidato = queue_pop(m->procesos_esperando);
+            if (candidato != pcb) {
+                queue_push(nueva, candidato);
+            }
+        }
+        queue_destroy(m->procesos_esperando);
+        m->procesos_esperando = nueva;
+    }
+    pthread_mutex_unlock(&mutex_lista);
+}
+
 void mutex_manager_liberar_de_proceso(t_pcb* pcb) {
     if (pcb == NULL) return;
 

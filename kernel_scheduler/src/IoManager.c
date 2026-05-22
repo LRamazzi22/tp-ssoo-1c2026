@@ -164,6 +164,35 @@ void io_manager_registrar(char* tipo, int socket_fd) {
     pthread_mutex_unlock(&grupo->mutex);
 }
 
+void io_manager_quitar_de_colas_de_espera(t_pcb* pcb) {
+    if (pcb == NULL) return;
+
+    pthread_mutex_lock(&mutex_grupos);
+    if (grupos_io == NULL) {
+        pthread_mutex_unlock(&mutex_grupos);
+        return;
+    }
+
+    for (int i = 0; i < list_size(grupos_io); i++) {
+        t_grupo_io* g = list_get(grupos_io, i);
+        pthread_mutex_lock(&g->mutex);
+        t_queue* nueva = queue_create();
+        while (!queue_is_empty(g->procesos_esperando)) {
+            t_pedido_io* p = queue_pop(g->procesos_esperando);
+            if (p->pcb == pcb) {
+                free(p->parametro_texto);
+                free(p);
+            } else {
+                queue_push(nueva, p);
+            }
+        }
+        queue_destroy(g->procesos_esperando);
+        g->procesos_esperando = nueva;
+        pthread_mutex_unlock(&g->mutex);
+    }
+    pthread_mutex_unlock(&mutex_grupos);
+}
+
 void io_manager_atender_respuestas(char* tipo, int socket_fd) {
     t_grupo_io* grupo = buscar_o_crear_grupo(tipo);
 
