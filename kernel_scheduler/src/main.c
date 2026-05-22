@@ -22,7 +22,7 @@ t_pcb* pcb_en_ejecucion = NULL;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
 extern pthread_cond_t cond_ready;
-t_sem sem_cpu_libre;
+sem_t sem_cpu_libre;
 
 void* atender_cliente(void* arg) {
     int client_fd = *(int*)arg;
@@ -83,7 +83,7 @@ void* atender_cliente(void* arg) {
                     log_info(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
 
                     // Por ahora: si es EXIT_PROC, logueamos fin del proceso
-                    if (motivo == EXIT_PROC) {
+                    if (motivo == EXIT) {
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
                         free(pcb_en_ejecucion);
                         sem_post(&sem_cpu_libre);
@@ -97,6 +97,11 @@ void* atender_cliente(void* arg) {
                         pthread_mutex_unlock(&mutex_ready);
 
                         pthread_cond_broadcast(&cond_ready);
+                        sem_post(&sem_cpu_libre);
+                        pcb_en_ejecucion = NULL;
+                    }
+                    else{
+                        log_info(logger, "## (%u) LLegue al else, el proceso se finalizo mal", pid);
                         sem_post(&sem_cpu_libre);
                         pcb_en_ejecucion = NULL;
                     }
@@ -164,7 +169,7 @@ int main(int argc, char* argv[]) {
     iniciar_planificacion_largo_plazo();
     iniciar_planificacion_corto_plazo(algoritmo_planificador);
     //    
-    crear_proceso_nuevo(argv[2],10);
+    crear_proceso_nuevo(argv[2],0);
     crear_proceso_nuevo(argv[2],11);
     crear_proceso_nuevo(argv[2],12);
 

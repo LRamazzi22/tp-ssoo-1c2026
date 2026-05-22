@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <semaphore.h>
 #include <commons/collections/list.h>
 #include <commons/log.h>
 #include <utils/utils.h>
@@ -14,7 +15,7 @@ extern pthread_cond_t cond_ready;
 extern int cpu_socket_global; // Se usa para verificar si la cpu esta conectada
 extern int quantum_global;
 extern t_pcb* pcb_en_ejecucion;
-extern t_sem sem_cpu_libre;
+extern sem_t sem_cpu_libre;
 char algoritmo[6];
 // Struct para ver en el cpu esta cada proceso y poder tirar la interrupcion
 typedef struct {
@@ -48,7 +49,7 @@ void* hilo_cronometro_quantum(void* args) {
     enviar_paquete(paquete_interrupcion, socket_cpu);
     eliminar_paquete(paquete_interrupcion);
 
-    log_debug(logger, "Interrupción de fin de quantum enviada al PID %u", pid_a_interrumpir);
+    log_info(logger, "Interrupción de fin de quantum enviada al PID %u", pid_a_interrumpir);
 
     return NULL;
 }
