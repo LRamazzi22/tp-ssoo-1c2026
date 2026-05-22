@@ -473,7 +473,7 @@ int cpu_ejecutar_ciclo(void) {
 
     int resultado = ejecutar_instruccion(codigo);
 
-    if (resultado == SEGUIR_EJECUTANDO) {
+    if (resultado == SEGUIR_EJECUTANDO || resultado == RESULTADO_SYSCALL) {
         los_registros_de_la_cpu->PC += 1;
 
         if (check_interrupt()) {
