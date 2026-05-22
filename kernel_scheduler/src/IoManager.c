@@ -1,102 +1,231 @@
-#include <stdlib.h>
 #include <IoManager.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <commons/log.h>
-#include <commons/config.h>
+#include <commons/collections/list.h>
+#include <commons/collections/queue.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
 #include <utils/utils.h>
-#include <errno.h>
+#include <gestor_procesos.h>
 
-void interaccion_Io(t_log* logger, char* identificador, int client_fd){
-    if (strcmp(identificador, "SLEEP") == 0) {
-                log_info(logger, "Mandando petición de prueba a SLEEP...");
-                
-                t_paquete* peticion_sleep = crear_paquete(OPERACION_IO); 
-                
-                // Agregamos PID 0 y 5000 milisegundos (5 segundos)
-                agregar_int_a_paquete(peticion_sleep, 0);
-                agregar_int_a_paquete(peticion_sleep, 5000);
-                
-                enviar_paquete(peticion_sleep, client_fd);
-                eliminar_paquete(peticion_sleep);
-                
-                
-                int cod_op = recibir_operacion(client_fd);
-                if (cod_op == IO_FINALIZADA) { 
-                    log_info(logger, "¡El módulo SLEEP terminó su tarea y avisó al Kernel!");
-                } else if (cod_op == -1) {
-                    log_error(logger, "El módulo SLEEP se desconectó inesperadamente.");
-                }
-            } if(strcmp(identificador, "STDOUT") == 0)
-            {
-                log_info(logger, "Mandando petición de prueba a STDOUT...");
-                
-                t_paquete* peticion_stdout = crear_paquete(OPERACION_IO); 
-                
-                char* mensaje_prueba = "Hola Mundo desde el Kernel Scheduler!";
-                
-                agregar_int_a_paquete(peticion_stdout, 0); //PID
-                agregar_string_a_paquete(peticion_stdout, mensaje_prueba);
-                
-                enviar_paquete(peticion_stdout, client_fd);
-                eliminar_paquete(peticion_stdout);
-                
-                
-                int cod_op = recibir_operacion(client_fd);
-                if (cod_op == IO_FINALIZADA) { 
-                    log_info(logger, "¡El módulo STDOUT terminó su tarea y avisó al Kernel!");
-                } else if (cod_op == -1) {
-                    log_error(logger, "El módulo STDOUT se desconectó inesperadamente.");
-                }
-            } 
-            if(strcmp(identificador, "STDIN")==0){
-                log_info(logger, "Pidiéndole a STDIN que lea 20 caracteres por teclado...");
-                
-                // 1. Le pedimos a STDIN que lea (PID 0, tamaño 20)
-                t_paquete* peticion_stdin = crear_paquete(OPERACION_IO);
-                agregar_int_a_paquete(peticion_stdin, 0); 
-                agregar_int_a_paquete(peticion_stdin, 20); 
-                enviar_paquete(peticion_stdin, client_fd);
-                eliminar_paquete(peticion_stdin);
-                
-                // 2. Esperamos que STDIN nos devuelva el texto
-                int cod_op = recibir_operacion(client_fd);
-                if (cod_op == IO_FINALIZADA) { 
-                    t_list* paquete_respuesta = recibir_paquete(client_fd);
-                    
-                    // Como el STDIN armó el paquete usando agregar_string_a_paquete,
-                    // el string desempaquetado es el primer y único elemento de la lista
-                    char* texto_recibido = (char*)list_get(paquete_respuesta, 0);
-                    
-                    log_info(logger, "El Kernel recibió de STDIN: '%s'", texto_recibido);
-                    
-                 /**  // 3. ¡EL CRUCE! Si STDOUT está conectado, se lo rebotamos
-                    if (socket_stdout_global != -1) {
-                        log_info(logger, "Reenviando el texto a STDOUT...");
-                        t_paquete* peticion_stdout = crear_paquete(OPERACION_IO);
-                        agregar_int_a_paquete(peticion_stdout, 0); // PID
-                        agregar_string_a_paquete(peticion_stdout, texto_recibido);
-                        
-                        enviar_paquete(peticion_stdout, socket_stdout_global);
-                        eliminar_paquete(peticion_stdout);
-                        
-                        // Esperamos la confirmación de STDOUT
-                        int conf = recibir_operacion(socket_stdout_global);
-                        if(conf == IO_FINALIZADA) {
-                            log_info(logger, "¡ÉXITO TOTAL! STDOUT imprimió el mensaje.");
-                        }
-                    } else {
-                        log_warning(logger, "STDOUT no estaba conectado para recibir el mensaje.");
-                    }
-                    
-                    list_destroy_and_destroy_elements(paquete_respuesta, free);
-                **/
-                } else {
-                    log_error(logger, "STDIN se desconectó mal.");
-                }
+extern t_log* logger;
+extern t_list* cola_ready;
+extern pthread_mutex_t mutex_ready;
+extern pthread_cond_t cond_ready;
+
+typedef struct {
+    int socket_fd;
+    bool ocupada;
+    uint32_t pid_asignado;
+} t_interfaz_io;
+
+typedef struct {
+    char tipo[16];
+    t_list* interfaces;
+    t_queue* procesos_esperando;
+    pthread_mutex_t mutex;
+} t_grupo_io;
+
+typedef struct {
+    t_pcb* pcb;
+    int parametro_entero;
+    char* parametro_texto;
+} t_pedido_io;
+
+static t_list* grupos_io = NULL;
+static pthread_mutex_t mutex_grupos = PTHREAD_MUTEX_INITIALIZER;
+
+void io_manager_inicializar(void) {
+    pthread_mutex_lock(&mutex_grupos);
+    if (grupos_io == NULL) {
+        grupos_io = list_create();
+    }
+    pthread_mutex_unlock(&mutex_grupos);
+}
+
+static t_grupo_io* buscar_o_crear_grupo(const char* tipo) {
+    pthread_mutex_lock(&mutex_grupos);
+    if (grupos_io == NULL) {
+        grupos_io = list_create();
+    }
+
+    for (int i = 0; i < list_size(grupos_io); i++) {
+        t_grupo_io* g = list_get(grupos_io, i);
+        if (strcmp(g->tipo, tipo) == 0) {
+            pthread_mutex_unlock(&mutex_grupos);
+            return g;
+        }
+    }
+
+    t_grupo_io* nuevo = malloc(sizeof(t_grupo_io));
+    strncpy(nuevo->tipo, tipo, sizeof(nuevo->tipo) - 1);
+    nuevo->tipo[sizeof(nuevo->tipo) - 1] = '\0';
+    nuevo->interfaces = list_create();
+    nuevo->procesos_esperando = queue_create();
+    pthread_mutex_init(&nuevo->mutex, NULL);
+    list_add(grupos_io, nuevo);
+
+    pthread_mutex_unlock(&mutex_grupos);
+    return nuevo;
+}
+
+static t_interfaz_io* buscar_interfaz_libre(t_grupo_io* grupo) {
+    for (int i = 0; i < list_size(grupo->interfaces); i++) {
+        t_interfaz_io* iface = list_get(grupo->interfaces, i);
+        if (!iface->ocupada) {
+            return iface;
+        }
+    }
+    return NULL;
+}
+
+static t_interfaz_io* buscar_interfaz_por_socket(t_grupo_io* grupo, int socket_fd) {
+    for (int i = 0; i < list_size(grupo->interfaces); i++) {
+        t_interfaz_io* iface = list_get(grupo->interfaces, i);
+        if (iface->socket_fd == socket_fd) {
+            return iface;
+        }
+    }
+    return NULL;
+}
+
+// Le mandamos el pedido a la interfaz y la marcamos como ocupada
+static void enviar_pedido_a_io(t_grupo_io* grupo, t_interfaz_io* iface, t_pedido_io* pedido) {
+    iface->ocupada = true;
+    iface->pid_asignado = pedido->pcb->pid;
+
+    t_paquete* paquete = crear_paquete(OPERACION_IO);
+    agregar_int_a_paquete(paquete, (int)pedido->pcb->pid);
+
+    if (strcmp(grupo->tipo, "STDOUT") == 0 && pedido->parametro_texto != NULL) {
+        agregar_string_a_paquete(paquete, pedido->parametro_texto);
+    } else {
+        agregar_int_a_paquete(paquete, pedido->parametro_entero);
+    }
+
+    enviar_paquete(paquete, iface->socket_fd);
+    eliminar_paquete(paquete);
+
+    log_info(logger, "## (%u) - Enviada petición a IO %s", pedido->pcb->pid, grupo->tipo);
+}
+
+static void mover_a_ready(t_pcb* pcb) {
+    pcb_cambiar_estado(pcb, READY);
+    pthread_mutex_lock(&mutex_ready);
+    list_add(cola_ready, pcb);
+    pthread_mutex_unlock(&mutex_ready);
+    pthread_cond_broadcast(&cond_ready);
+}
+
+void io_manager_encolar_bloqueado(char* tipo, t_pcb* pcb, int parametro_extra, char* parametro_str) {
+    t_grupo_io* grupo = buscar_o_crear_grupo(tipo);
+
+    t_pedido_io* pedido = malloc(sizeof(t_pedido_io));
+    pedido->pcb = pcb;
+    pedido->parametro_entero = parametro_extra;
+    pedido->parametro_texto = parametro_str ? strdup(parametro_str) : NULL;
+
+    pthread_mutex_lock(&grupo->mutex);
+    t_interfaz_io* libre = buscar_interfaz_libre(grupo);
+    if (libre != NULL) {
+        enviar_pedido_a_io(grupo, libre, pedido);
+        free(pedido->parametro_texto);
+        free(pedido);
+    } else {
+        // Todas ocupadas, se queda esperando
+        queue_push(grupo->procesos_esperando, pedido);
+        log_info(logger, "## (%u) - Sin IO %s disponible, queda en cola del recurso", pcb->pid, tipo);
+    }
+    pthread_mutex_unlock(&grupo->mutex);
+}
+
+void io_manager_registrar(char* tipo, int socket_fd) {
+    t_grupo_io* grupo = buscar_o_crear_grupo(tipo);
+
+    t_interfaz_io* nueva = malloc(sizeof(t_interfaz_io));
+    nueva->socket_fd = socket_fd;
+    nueva->ocupada = false;
+    nueva->pid_asignado = 0;
+
+    pthread_mutex_lock(&grupo->mutex);
+    list_add(grupo->interfaces, nueva);
+
+    // Si había alguien esperando este tipo de IO, lo despachamos ya
+    if (!queue_is_empty(grupo->procesos_esperando)) {
+        t_pedido_io* pedido = queue_pop(grupo->procesos_esperando);
+        enviar_pedido_a_io(grupo, nueva, pedido);
+        free(pedido->parametro_texto);
+        free(pedido);
+    }
+    pthread_mutex_unlock(&grupo->mutex);
+}
+
+void io_manager_atender_respuestas(char* tipo, int socket_fd) {
+    t_grupo_io* grupo = buscar_o_crear_grupo(tipo);
+
+    while (1) {
+        int cod_op = recibir_operacion(socket_fd);
+        if (cod_op <= 0) {
+            log_warning(logger, "Se desconectó la IO %s", tipo);
+
+            pthread_mutex_lock(&grupo->mutex);
+            t_interfaz_io* iface = buscar_interfaz_por_socket(grupo, socket_fd);
+            if (iface != NULL) {
+                list_remove_element(grupo->interfaces, iface);
+                free(iface);
             }
+            pthread_mutex_unlock(&grupo->mutex);
+            break;
+        }
+
+        if (cod_op != IO_FINALIZADA) {
+            log_warning(logger, "Código de operación raro desde IO %s: %d", tipo, cod_op);
+            continue;
+        }
+
+        uint32_t pid_finalizado = 0;
+        char* texto_leido = NULL;
+
+        pthread_mutex_lock(&grupo->mutex);
+        t_interfaz_io* iface = buscar_interfaz_por_socket(grupo, socket_fd);
+        if (iface != NULL) {
+            pid_finalizado = iface->pid_asignado;
+            iface->ocupada = false;
+            iface->pid_asignado = 0;
+        }
+        pthread_mutex_unlock(&grupo->mutex);
+
+        // Si era STDIN, además del IO_FINALIZADA viene el texto leído
+        if (strcmp(tipo, "STDIN") == 0) {
+            t_list* paquete = recibir_paquete(socket_fd);
+            if (paquete != NULL && list_size(paquete) > 0) {
+                texto_leido = strdup((char*)list_get(paquete, 0));
+                list_destroy_and_destroy_elements(paquete, free);
+            }
+        }
+
+        log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
+
+        t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
+        if (pcb != NULL) {
+            mover_a_ready(pcb);
+        }
+
+        free(texto_leido);
+
+        // Si hay otro pedido esperando este tipo, lo arrancamos
+        pthread_mutex_lock(&grupo->mutex);
+        iface = buscar_interfaz_por_socket(grupo, socket_fd);
+        if (iface != NULL && !queue_is_empty(grupo->procesos_esperando)) {
+            t_pedido_io* siguiente = queue_pop(grupo->procesos_esperando);
+            enviar_pedido_a_io(grupo, iface, siguiente);
+            free(siguiente->parametro_texto);
+            free(siguiente);
+        }
+        pthread_mutex_unlock(&grupo->mutex);
+    }
 }

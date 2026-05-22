@@ -1,9 +1,15 @@
 #ifndef IO_MANAGER_H_
 #define IO_MANAGER_H_
 
+#include <stdint.h>
 #include <commons/log.h>
+#include <utils/utils.h>
 
+void io_manager_inicializar(void);
 
-void interaccion_Io(t_log* logger, char* identificador, int client_fd);
+void io_manager_registrar(char* tipo, int socket_fd);
+void io_manager_atender_respuestas(char* tipo, int socket_fd);
 
-#endif 
+void io_manager_encolar_bloqueado(char* tipo, t_pcb* pcb, int parametro_extra, char* parametro_str);
+
+#endif
