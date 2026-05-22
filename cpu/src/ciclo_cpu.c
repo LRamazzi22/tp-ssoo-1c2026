@@ -107,14 +107,16 @@ static bool escribir_registro_uint32(const char* nombre_registro, uint32_t valor
     return true;
 }
 
-static void devolver_proceso_al_ks(int motivo, const char* param1, const char* param2) {
+static void devolver_proceso_al_ks(int motivo, const char* nombre, const char* arg1, const char* arg2) {
     t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
     agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
     agregar_int_a_paquete(pkt, motivo);
-    if (param1 && param1[0] != '\0')
-        agregar_a_paquete(pkt, (void*)param1, strlen(param1) + 1);
-    if (param2 && param2[0] != '\0')
-        agregar_a_paquete(pkt, (void*)param2, strlen(param2) + 1);
+    if (nombre && nombre[0] != '\0')
+        agregar_a_paquete(pkt, (void*)nombre, strlen(nombre) + 1);
+    if (arg1 && arg1[0] != '\0')
+        agregar_a_paquete(pkt, (void*)arg1, strlen(arg1) + 1);
+    if (arg2 && arg2[0] != '\0')
+        agregar_a_paquete(pkt, (void*)arg2, strlen(arg2) + 1);
     enviar_paquete(pkt, cpu_cliente_kernel_scheduler);
     eliminar_paquete(pkt);
 }
@@ -241,193 +243,134 @@ int ejecutar_instruccion (int codigo_instruccion) {
             break;
         }
  
-        // ── SYSCALLS ──
-        // Estas instrucciones son detectadas por la CPU y devueltas al Kernel Scheduler
-        
         case MUTEX_CREATE: {
             if (instruccion_separada[1] == NULL) {
                 log_error(logger, "MUTEX_CREATE: nombre de mutex ausente");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: MUTEX_CREATE - %s", 
+            log_info(logger, "## PID: %u - Ejecutando: MUTEX_CREATE - %s",
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_CREATE", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_CREATE", instruccion_separada[1], NULL);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case MUTEX_LOCK: {
             if (instruccion_separada[1] == NULL) {
                 log_error(logger, "MUTEX_LOCK: nombre de mutex ausente");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: MUTEX_LOCK - %s", 
+            log_info(logger, "## PID: %u - Ejecutando: MUTEX_LOCK - %s",
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_LOCK", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_LOCK", instruccion_separada[1], NULL);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case MUTEX_UNLOCK: {
             if (instruccion_separada[1] == NULL) {
                 log_error(logger, "MUTEX_UNLOCK: nombre de mutex ausente");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: MUTEX_UNLOCK - %s", 
+            log_info(logger, "## PID: %u - Ejecutando: MUTEX_UNLOCK - %s",
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_UNLOCK", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MUTEX_UNLOCK", instruccion_separada[1], NULL);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case MEM_ALLOC: {
             if (instruccion_separada[1] == NULL || instruccion_separada[2] == NULL) {
                 log_error(logger, "MEM_ALLOC: id segmento o tamaño ausentes");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: MEM_ALLOC - %s %s", 
+            log_info(logger, "## PID: %u - Ejecutando: MEM_ALLOC - %s %s",
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_ALLOC", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_ALLOC", instruccion_separada[1], instruccion_separada[2]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case MEM_FREE: {
             if (instruccion_separada[1] == NULL) {
                 log_error(logger, "MEM_FREE: id segmento ausente");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: MEM_FREE - %s", 
+            log_info(logger, "## PID: %u - Ejecutando: MEM_FREE - %s",
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_FREE", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "MEM_FREE", instruccion_separada[1], NULL);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case SLEEP: {
             if (instruccion_separada[1] == NULL) {
                 log_error(logger, "SLEEP: tiempo ausente");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: SLEEP - %s", 
+            log_info(logger, "## PID: %u - Ejecutando: SLEEP - %s",
                      pid_en_ejecucion, instruccion_separada[1]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "SLEEP", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "SLEEP", instruccion_separada[1], NULL);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case STDOUT: {
             if (instruccion_separada[1] == NULL || instruccion_separada[2] == NULL) {
                 log_error(logger, "STDOUT: registro direccion o tamaño ausentes");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: STDOUT - %s %s", 
+            log_info(logger, "## PID: %u - Ejecutando: STDOUT - %s %s",
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", instruccion_separada[1], instruccion_separada[2]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case STDIN: {
             if (instruccion_separada[1] == NULL || instruccion_separada[2] == NULL) {
                 log_error(logger, "STDIN: registro direccion o tamaño ausentes");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: STDIN - %s %s", 
+            log_info(logger, "## PID: %u - Ejecutando: STDIN - %s %s",
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", instruccion_separada[1], instruccion_separada[2]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case INIT_PROC: {
             if (instruccion_separada[1] == NULL || instruccion_separada[2] == NULL) {
                 log_error(logger, "INIT_PROC: archivo o prioridad ausentes");
                 resultado = -1;
                 break;
             }
-            log_info(logger, "## PID: %u - Ejecutando: INIT_PROC - %s %s", 
+            log_info(logger, "## PID: %u - Ejecutando: INIT_PROC - %s %s",
                      pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "INIT_PROC", instruccion_separada[1]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "INIT_PROC", instruccion_separada[1], instruccion_separada[2]);
             resultado = RESULTADO_SYSCALL;
             break;
         }
-        
+
         case EXIT_PROC: {
             log_info(logger, "## PID: %u - Ejecutando: EXIT -", pid_en_ejecucion);
-            devolver_proceso_al_ks((int)EXIT, "EXIT", "");
+            devolver_proceso_al_ks((int)EXIT, "EXIT", NULL, NULL);
             resultado = RESULTADO_SYSCALL;
             break;
         }
  
-        // ── INSTRUCCIONES CON MEMORIA (aún no implementadas - CP3) ──
-        
-        case MOV_IN: {
-            log_info(logger, "## PID: %u - Ejecutando: MOV_IN - %s", pid_en_ejecucion, instruccion_separada[1]);
-            
-            t_paquete* pkt = crear_paquete(SYSCALL_REQUEST);
-            agregar_a_paquete(pkt, "MOV_IN", 6);
-            enviar_paquete(pkt, cpu_cliente_kernel_memory);
-            eliminar_paquete(pkt);
-        
-            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
-            if (cod_op == MENSAJE) {
-                int tamanio = 0;
-                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
-                log_info(logger, "## PID: %u - MOV_IN OK", pid_en_ejecucion);
-                free(buffer);
-            }
-            resultado = SEGUIR_EJECUTANDO;
-            break;
-        }
-        
-        case MOV_OUT: {
-            log_info(logger, "## PID: %u - Ejecutando: MOV_OUT - %s", pid_en_ejecucion, instruccion_separada[1]);
-            
-            t_paquete* pkt = crear_paquete(SYSCALL_REQUEST);
-            agregar_a_paquete(pkt, "MOV_OUT", 7);
-            enviar_paquete(pkt, cpu_cliente_kernel_memory);
-            eliminar_paquete(pkt);
-        
-            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
-            if (cod_op == MENSAJE) {
-                int tamanio = 0;
-                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
-                log_info(logger, "## PID: %u - MOV_OUT OK", pid_en_ejecucion);
-                free(buffer);
-            }
-            resultado = SEGUIR_EJECUTANDO;
-            break;
-        }
-        
+        case MOV_IN:
+        case MOV_OUT:
         case COPY_MEM: {
-            log_info(logger, "## PID: %u - Ejecutando: COPY_MEM - %s", pid_en_ejecucion, instruccion_separada[1]);
-            
-            t_paquete* pkt = crear_paquete(OPERACION_IO);
-            enviar_paquete(pkt, cpu_cliente_kernel_memory);
-            eliminar_paquete(pkt);
-            
-            int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
-            if (cod_op == MENSAJE) {
-                int tamanio = 0;
-                void* buffer = recibir_buffer(&tamanio, cpu_cliente_kernel_memory);
-                
-                // Buffer contiene: [int tamanio_campo][int valor]
-                int desplazamiento = sizeof(int);  // Saltar tamaño del campo
-                int espacio = 0;
-                memcpy(&espacio, buffer + desplazamiento, sizeof(int));
-                
-                log_info(logger, "## PID: %u - Espacio libre: %d bytes", pid_en_ejecucion, espacio);
-                free(buffer);
-            }
+            log_info(logger, "## PID: %u - Ejecutando: %s (sin memoria en CP2)", pid_en_ejecucion, instruccion_separada[0]);
             resultado = SEGUIR_EJECUTANDO;
             break;
         }
@@ -443,25 +386,14 @@ int ejecutar_instruccion (int codigo_instruccion) {
     return resultado;
 }
  
-/**
- * SET: Asigna un valor a un registro
- * Caso especial: Si es PC, resta 1 para compensar el +1 al final del ciclo
- */
 void set(char* nombre_registro, int num) {
     if (strcmp(nombre_registro, "PC") == 0) {
-        // PC se resta 1 porque se sumará 1 al final del ciclo (excepto si fue modificado)
         los_registros_de_la_cpu->PC = num - 1;
         return;
     }
- 
     escribir_registro_uint32(nombre_registro, (uint32_t)num);
 }
- 
-/**
- * SUM: Suma el registro origen al registro destino
- * Resultado se almacena en destino
- * Maneja tanto registros de 8 como 32 bits
- */
+
 void sum(char* nombre_registro_destino, char* nombre_registro_origen) {
     uint32_t origen = 0;
     if (!leer_registro_uint32(nombre_registro_origen, &origen)) {
@@ -480,7 +412,7 @@ void sum(char* nombre_registro_destino, char* nombre_registro_origen) {
 
     if (tamano_destino == 8) {
         uint8_t* reg = (uint8_t*)registro_destino;
-        *reg = (uint8_t)(*reg + (uint8_t)origen);  // Overflow automático en 8 bits
+        *reg = (uint8_t)(*reg + (uint8_t)origen);
     } else if (tamano_destino == 32) {
         uint32_t* reg = (uint32_t*)registro_destino;
         *reg += origen;
@@ -489,11 +421,7 @@ void sum(char* nombre_registro_destino, char* nombre_registro_origen) {
     leer_registro_uint32(nombre_registro_destino, &resultado_final);
     log_debug(logger, "SUM %s + %s = %u", nombre_registro_destino, nombre_registro_origen, resultado_final);
 }
- 
-/**
- * SUB: Resta el registro origen al registro destino
- * Resultado se almacena en destino
- */
+
 void sub(char* nombre_registro_destino, char* nombre_registro_origen) {
     uint32_t origen = 0;
     if (!leer_registro_uint32(nombre_registro_origen, &origen)) {
@@ -517,11 +445,6 @@ void sub(char* nombre_registro_destino, char* nombre_registro_origen) {
     }
 }
 
-/**
- * JNZ: Jump if Not Zero
- * Si el registro NO es cero, cambia el PC al valor especificado
- * Caso especial: PC se resta 1 para compensar el +1 al final del ciclo
- */
 void jnz(char* nombre_registro, int nuevo_pc) {
     uint32_t contenido = 0;
     if (!leer_registro_uint32(nombre_registro, &contenido)) {
@@ -530,46 +453,28 @@ void jnz(char* nombre_registro, int nuevo_pc) {
     }
 
     if (contenido != 0) {
-        los_registros_de_la_cpu->PC = (uint32_t)(nuevo_pc - 1);  // Mismo caso especial que SET PC
+        los_registros_de_la_cpu->PC = (uint32_t)(nuevo_pc - 1);
     }
 }
- 
-/**
- * CICLO DE INSTRUCCIÓN COMPLETO
- * Ejecuta: FETCH → DECODE → EXECUTE → CHECK_INTERRUPT
- * 
- * Si EXECUTE retorna:
- *   - SEGUIR_EJECUTANDO: incrementar PC y volver al FETCH
- *   - SYSCALL: devolver proceso al Kernel Scheduler
- *   - INTERRUPCION: detener ejecución
- *   - error (<0): parar la ejecución
- */
-int cpu_ejecutar_ciclo(void) {
-    // ── FETCH ──
-    // Solicitar instrucción al Kernel Memory
-    fetch(los_registros_de_la_cpu->PC);
-    atender_kernel_memory();   // Bloquea hasta recibir la instrucción
 
-    /* ── DECODE ── */
+int cpu_ejecutar_ciclo(void) {
+    fetch(los_registros_de_la_cpu->PC);
+    atender_kernel_memory();
+
     int codigo = decode();
     if (codigo < 0) {
         return -1;
     }
 
-    /* ── EXECUTE ── */
     int resultado = ejecutar_instruccion(codigo);
 
-    /* Si la instruccion NO modifico el PC, sumamos 1 */
     if (resultado == SEGUIR_EJECUTANDO) {
         los_registros_de_la_cpu->PC += 1;
 
-        /* ── CHECK INTERRUPT ── */
-        /* Chequeamos si el KS nos mando una interrupcion (ej: fin de quantum). */
         if (check_interrupt()) {
-        return RESULTADO_INT;
+            return RESULTADO_INT;
         }
     }
-
 
     return resultado;
 }
