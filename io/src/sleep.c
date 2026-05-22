@@ -8,14 +8,12 @@
 #include <utils/utils.h>
 
 void ejecutar_operacion_sleep(int tiempo_ms, int pid, t_log* logger) {
-    
-    log_info(logger, "## PID: <%d> Inicio de IO", pid);
-    
-    log_info(logger, "## PID: <%d> Haciendo sleep por <%d> milisegundos.", pid, tiempo_ms);
-    
+    log_info(logger, "## PID: %d - Inicio de IO", pid);
+    log_info(logger, "## PID: %d - Haciendo sleep por %d milisegundos.", pid, tiempo_ms);
+
     usleep(tiempo_ms * 1000);
-    
-    log_info(logger, "## PID: <%d> Fin de IO", pid);
+
+    log_info(logger, "## PID: %d - Fin de IO", pid);
 }
 
 void iniciar_interfaz_sleep(int fd_kernel, t_log* logger, t_config* config) {

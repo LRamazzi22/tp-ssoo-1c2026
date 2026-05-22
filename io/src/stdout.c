@@ -4,25 +4,20 @@
 #include <string.h>
 #include <commons/log.h>
 #include <commons/collections/list.h>
-#include <utils/utils.h> 
+#include <utils/utils.h>
 
 
 static void ejecutar_operacion_stdout(char* texto, uint32_t pid, t_log* logger) {
-    // Log obligatorio de inicio
-    log_info(logger, "## PID: <%u> Inicio de IO", pid); 
-    
-    // LOG OBLIGATORIO ESPECÍFICO DE STDOUT
-    log_info(logger, "## PID: <%u> %s", pid, texto); 
-    
-    // Log obligatorio de fin
-    log_info(logger, "## PID: <%u> Fin de IO", pid); 
+    log_info(logger, "## PID: %u - Inicio de IO", pid);
+    log_info(logger, "## PID: %u - %s", pid, texto);
+    log_info(logger, "## PID: %u - Fin de IO", pid);
 }
 
 void iniciar_interfaz_stdout(int fd_kernel, t_log* logger, t_config* config) {
     log_info(logger, "Interfaz STDOUT iniciada y esperando peticiones...");
 
     while (1) {
-        
+
         int cod_op = recibir_operacion(fd_kernel);
 
         if (cod_op <= 0) {
@@ -38,7 +33,7 @@ void iniciar_interfaz_stdout(int fd_kernel, t_log* logger, t_config* config) {
 
             uint32_t pid = (uint32_t)(*ptr_pid);
 
-            
+
             ejecutar_operacion_stdout(texto, pid, logger);
 
             t_paquete* paquete_fin = crear_paquete(IO_FINALIZADA);
