@@ -16,10 +16,6 @@ const char* nombre_modulo(t_tipo_modulo tipo) {
     return NOMBRES_MODULOS[tipo];
 }
 
-// Wire format:
-//   Client -> Server: [uint8_t tipo] [uint32_t id_len] [char[id_len] identificador]
-//   Server -> Client: [uint8_t resultado] (0 = OK)
-
 int enviar_handshake(int socket_fd, t_tipo_modulo tipo, const char* identificador) {
     uint8_t tipo_byte = (uint8_t)tipo;
     if (send(socket_fd, &tipo_byte, sizeof(tipo_byte), 0) <= 0) return -1;
@@ -50,22 +46,20 @@ int recibir_handshake(int socket_fd, t_tipo_modulo* tipo, char* identificador, s
         if (recv(socket_fd, identificador, to_read, MSG_WAITALL) <= 0) return -1;
         identificador[to_read] = '\0';
 
-        // Descartar bytes sobrantes si el identificador era más largo que el buffer
-        uint32_t remaining = id_len - to_read;
-        while (remaining > 0) {
-            char discard[256];
-            uint32_t chunk = (remaining < sizeof(discard)) ? remaining : sizeof(discard);
-            if (recv(socket_fd, discard, chunk, MSG_WAITALL) <= 0) return -1;
-            remaining -= chunk;
+        uint32_t restante = id_len - to_read;
+        while (restante > 0) {
+            char descarte[256];
+            uint32_t chunk = (restante < sizeof(descarte)) ? restante : sizeof(descarte);
+            if (recv(socket_fd, descarte, chunk, MSG_WAITALL) <= 0) return -1;
+            restante -= chunk;
         }
     } else if (id_len > 0) {
-        // No se proveyó buffer, descartar datos
-        uint32_t remaining = id_len;
-        while (remaining > 0) {
-            char discard[256];
-            uint32_t chunk = (remaining < sizeof(discard)) ? remaining : sizeof(discard);
-            if (recv(socket_fd, discard, chunk, MSG_WAITALL) <= 0) return -1;
-            remaining -= chunk;
+        uint32_t restante = id_len;
+        while (restante > 0) {
+            char descarte[256];
+            uint32_t chunk = (restante < sizeof(descarte)) ? restante : sizeof(descarte);
+            if (recv(socket_fd, descarte, chunk, MSG_WAITALL) <= 0) return -1;
+            restante -= chunk;
         }
     }
 
@@ -73,7 +67,6 @@ int recibir_handshake(int socket_fd, t_tipo_modulo* tipo, char* identificador, s
         identificador[0] = '\0';
     }
 
-    // Enviar OK
     uint8_t respuesta = 0;
     send(socket_fd, &respuesta, sizeof(respuesta), 0);
 
