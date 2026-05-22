@@ -9,7 +9,7 @@ void fetch(int programCounter);
 int  decode(void);
 int  ejecutar_instruccion(int codigo_instruccion);
 int  check_interrupt(void);
-void atender_kernel_memory(void);
+int  atender_kernel_memory(void);
 int  cpu_ejecutar_ciclo(void);
 
 void set(char* nombre_registro, int num);

@@ -8,25 +8,30 @@
 
 char* instruccion_a_decodificar = NULL;
 
-void atender_kernel_memory(void) {
+int atender_kernel_memory(void) {
     int kernel_fd = cpu_cliente_kernel_memory;
+    if (kernel_fd < 0) {
+        log_error(logger, "No hay conexion con Kernel Memory");
+        return -1;
+    }
+
     int cod_op = recibir_operacion(kernel_fd);
 
     if (cod_op == -1) {
         log_error(logger, "Kernel Memory se desconecto");
-        exit(EXIT_FAILURE);
+        return -1;
     }
 
     if (cod_op != RESPUESTA_INSTRUCCION) {
         log_warning(logger, "Operacion inesperada de Kernel Memory: %d", cod_op);
-        return;
+        return -1;
     }
 
     int tamanio_buffer = 0;
     void* buffer = recibir_buffer(&tamanio_buffer, kernel_fd);
     if (buffer == NULL) {
         log_error(logger, "No se pudo recibir buffer de Kernel Memory");
-        exit(EXIT_FAILURE);
+        return -1;
     }
 
     int desplazamiento = 0;
@@ -37,7 +42,7 @@ void atender_kernel_memory(void) {
     if (tam_string <= 0 || tam_string > 1024) {
         log_error(logger, "Tamaño de instruccion invalido recibido: %d", tam_string);
         free(buffer);
-        exit(EXIT_FAILURE);
+        return -1;
     }
 
     char* instruccion = malloc(tam_string + 1);
@@ -51,13 +56,15 @@ void atender_kernel_memory(void) {
     instruccion_a_decodificar = instruccion;
 
     log_debug(logger, "Instrucción recibida: %s", instruccion_a_decodificar);
+    return 0;
 }
 
 int check_interrupt(void) {
-    int op;
+    int op = 0;
+    // Sin bloquear: chequeamos si hay un int completo disponible
     ssize_t n = recv(cpu_cliente_kernel_scheduler, &op, sizeof(int), MSG_DONTWAIT | MSG_PEEK);
 
-    if (n <= 0) {
+    if (n != (ssize_t)sizeof(int)) {
         return 0;
     }
 
@@ -65,7 +72,10 @@ int check_interrupt(void) {
         return 0;
     }
 
-    recv(cpu_cliente_kernel_scheduler, &op, sizeof(int), 0);
+    // Lo consumimos en serio
+    if (recv(cpu_cliente_kernel_scheduler, &op, sizeof(int), MSG_WAITALL) != (ssize_t)sizeof(int)) {
+        return 0;
+    }
 
     int tamanio = 0;
     if (recv(cpu_cliente_kernel_scheduler, &tamanio, sizeof(int), MSG_WAITALL) > 0 && tamanio > 0) {

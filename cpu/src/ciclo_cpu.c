@@ -459,7 +459,9 @@ void jnz(char* nombre_registro, int nuevo_pc) {
 
 int cpu_ejecutar_ciclo(void) {
     fetch(los_registros_de_la_cpu->PC);
-    atender_kernel_memory();
+    if (atender_kernel_memory() < 0) {
+        return -1;
+    }
 
     int codigo = decode();
     if (codigo < 0) {
