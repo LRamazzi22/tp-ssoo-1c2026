@@ -9,6 +9,7 @@
 #include <utils/utils.h>
 #include <sleep.h>
 #include <stdout.h>
+#include <stdin.h>
 
 t_log* logger;
 
