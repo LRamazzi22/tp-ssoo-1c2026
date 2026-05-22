@@ -14,8 +14,10 @@ extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
 extern pthread_cond_t cond_ready;
 extern int cpu_socket_global;
+extern pthread_mutex_t mutex_cpu_socket;
 extern int quantum_global;
 extern t_pcb* pcb_en_ejecucion;
+extern pthread_mutex_t mutex_pcb_ejecucion;
 extern sem_t sem_cpu_libre;
 
 static char algoritmo[8];
@@ -42,7 +44,12 @@ void* hilo_cronometro_quantum(void* args) {
 
     usleep(quantum_global * 1000);
 
-    if (pcb_en_ejecucion == NULL || pcb_en_ejecucion->pid != pid_a_interrumpir) {
+    // Si el proceso ya salió o se bloqueó antes del quantum, no mandamos nada
+    pthread_mutex_lock(&mutex_pcb_ejecucion);
+    bool sigue_corriendo = (pcb_en_ejecucion != NULL && pcb_en_ejecucion->pid == pid_a_interrumpir);
+    pthread_mutex_unlock(&mutex_pcb_ejecucion);
+
+    if (!sigue_corriendo) {
         return NULL;
     }
 
@@ -68,7 +75,12 @@ void* hilo_planificador_corto_plazo(void* _unused) {
         t_pcb* pcb_a_ejecutar = list_remove(cola_ready, 0);
         pthread_mutex_unlock(&mutex_ready);
 
-        while (cpu_socket_global == -1) {
+        // Esperamos a tener CPU disponible
+        while (1) {
+            pthread_mutex_lock(&mutex_cpu_socket);
+            int socket_actual = cpu_socket_global;
+            pthread_mutex_unlock(&mutex_cpu_socket);
+            if (socket_actual != -1) break;
             usleep(50000);
         }
 
@@ -78,17 +90,35 @@ void* hilo_planificador_corto_plazo(void* _unused) {
         }
 
         pcb_cambiar_estado(pcb_a_ejecutar, EXEC);
+
+        pthread_mutex_lock(&mutex_pcb_ejecucion);
         pcb_en_ejecucion = pcb_a_ejecutar;
+        pthread_mutex_unlock(&mutex_pcb_ejecucion);
+
+        pthread_mutex_lock(&mutex_cpu_socket);
+        int socket_cpu = cpu_socket_global;
+        pthread_mutex_unlock(&mutex_cpu_socket);
+
+        if (socket_cpu == -1) {
+            // La CPU se desconectó justo ahora, devolvemos a READY y reintentamos
+            pcb_cambiar_estado(pcb_a_ejecutar, READY);
+            pthread_mutex_lock(&mutex_ready);
+            list_add(cola_ready, pcb_a_ejecutar);
+            pthread_mutex_unlock(&mutex_ready);
+            pthread_cond_broadcast(&cond_ready);
+            sem_post(&sem_cpu_libre);
+            continue;
+        }
 
         t_paquete* paquete_cpu = crear_paquete(EJECUTAR_PROCESO);
         agregar_int_a_paquete(paquete_cpu, pcb_a_ejecutar->pid);
-        enviar_paquete(paquete_cpu, cpu_socket_global);
+        enviar_paquete(paquete_cpu, socket_cpu);
         eliminar_paquete(paquete_cpu);
 
         if (strcmp(algoritmo, "RR") == 0) {
             t_args_quantum* args = malloc(sizeof(t_args_quantum));
             args->pid = pcb_a_ejecutar->pid;
-            args->socket_cpu = cpu_socket_global;
+            args->socket_cpu = socket_cpu;
 
             pthread_t hilo_quantum;
             pthread_create(&hilo_quantum, NULL, hilo_cronometro_quantum, args);
