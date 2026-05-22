@@ -1,5 +1,5 @@
-#ifndef SLEEP_H_
-#define SLEEP_H_
+#ifndef STDOUT_H_
+#define STDOUT_H_
 
 #include <commons/log.h>
 #include <commons/config.h>
