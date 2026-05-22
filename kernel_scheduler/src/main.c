@@ -17,6 +17,10 @@ t_log* logger;
 int fd_kernel_memory;
 int cpu_socket_global = -1;
 int quantum_global = 0;
+t_pcb* pcb_en_ejecucion = NULL;
+extern t_list* cola_ready;
+extern pthread_mutex_t mutex_ready;
+extern pthread_cond_t cond_ready;
 
 void* atender_cliente(void* arg) {
     int client_fd = *(int*)arg;
@@ -79,6 +83,19 @@ void* atender_cliente(void* arg) {
                     // Por ahora: si es EXIT_PROC, logueamos fin del proceso
                     if (motivo == EXIT_PROC) {
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
+                        free(pcb_en_ejecucion);
+                        pcb_en_ejecucion = NULL;
+                    }
+                    else if (motivo == MOTIVO_FIN_QUANTUM){
+                        log_info(logger, "## (%u) Desalojado por fin de quantum", pid);
+                        pcb_en_ejecucion->estado= READY;
+                        pthread_mutex_lock(&mutex_ready);
+                        list_add(cola_ready, pcb_en_ejecucion);
+                        pthread_mutex_unlock(&mutex_ready);
+
+                        pthread_cond_broadcast(&cond_ready);
+
+                        pcb_en_ejecucion = NULL;
                     }
                 }
             }
@@ -143,7 +160,9 @@ int main(int argc, char* argv[]) {
     iniciar_planificacion_largo_plazo();
     iniciar_planificacion_corto_plazo(algoritmo_planificador);
     //    
-    crear_proceso_nuevo(argv[2],0);
+    crear_proceso_nuevo(argv[2],10);
+    crear_proceso_nuevo(argv[2],11);
+    crear_proceso_nuevo(argv[2],12);
 
 
     // Avisar a KM qué archivo ejecuta el PID 0

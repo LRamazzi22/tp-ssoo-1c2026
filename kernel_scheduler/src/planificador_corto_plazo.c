@@ -13,6 +13,7 @@ extern pthread_mutex_t mutex_ready;
 extern pthread_cond_t cond_ready;
 extern int cpu_socket_global; // Se usa para verificar si la cpu esta conectada
 extern int quantum_global;
+extern t_pcb* pcb_en_ejecucion;
 char algoritmo[6];
 // Struct para ver en el cpu esta cada proceso y poder tirar la interrupcion
 typedef struct {
@@ -70,6 +71,7 @@ void* hilo_planificador_corto_plazo(void* _unused) {
             pcb_a_ejecutar = list_remove(cola_ready, 0); 
         } 
         else if (strcmp(algoritmo, "RR") == 0) {
+            pcb_a_ejecutar = list_remove(cola_ready, 0); 
             t_args_quantum* args = malloc(sizeof(t_args_quantum));
             args->pid = pcb_a_ejecutar->pid;
             args->socket_cpu = cpu_socket_global;
@@ -91,6 +93,8 @@ void* hilo_planificador_corto_plazo(void* _unused) {
         }
 
         pcb_a_ejecutar->estado = EXEC;
+
+        pcb_en_ejecucion = pcb_a_ejecutar;
         
         
         log_info(logger, "## (%u) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
