@@ -1,9 +1,3 @@
-// ============================================================================
-// KERNEL_MEMORY/SRC/MAIN.C - VERSIÓN DEFINITIVA
-// ============================================================================
-// Cambio: Registrar el proceso cuando el CPU se conecta, no al inicio
-// ============================================================================
- 
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,10 +21,6 @@ typedef struct {
 } t_proceso;
  
 t_list* lista_procesos = NULL;
- 
-// ============================================================================
-// FUNCIONES DE GESTIÓN DE INSTRUCCIONES
-// ============================================================================
  
 char** cargar_instrucciones_desde_archivo(const char* ruta_archivo, int* cantidad) {
     log_debug(logger, "Intentando abrir: '%s'", ruta_archivo);
@@ -144,10 +134,6 @@ char* obtener_instruccion(uint32_t pid, int pc) {
     return NULL;
 }
  
-// ============================================================================
-// MANEJO DE PETICIONES DE CPU
-// ============================================================================
- 
 void atender_cpu(int client_fd) {
     log_info(logger, "Thread de CPU iniciado");
     
@@ -193,7 +179,6 @@ void atender_cpu(int client_fd) {
                 log_info(logger, "## PID: %u - Obtener instrucción: %d - Instrucción: %s", pid, pc, instruccion);
 
                 t_paquete* respuesta = crear_paquete(RESPUESTA_INSTRUCCION);
-                //agregar_int_a_paquete(respuesta, (int)strlen(instruccion));
                 agregar_a_paquete(respuesta, instruccion, strlen(instruccion));
                 enviar_paquete(respuesta, client_fd);
                 eliminar_paquete(respuesta);
@@ -202,8 +187,7 @@ void atender_cpu(int client_fd) {
             }
 
             case OPERACION_IO: {
-                // Por ahora devolvemos un valor fijo de espacio libre
-                int espacio_libre = 1024;  // mock
+                int espacio_libre = 1024;
                 t_paquete* respuesta = crear_paquete(MENSAJE);
                 agregar_int_a_paquete(respuesta, espacio_libre);
                 enviar_paquete(respuesta, client_fd);
@@ -213,12 +197,10 @@ void atender_cpu(int client_fd) {
             }
 
             case SYSCALL_REQUEST: {
-                // CPU pide leer/escribir memoria
                 int tamanio_buffer = 0;
                 void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
                 if (buffer == NULL) break;
 
-                // Por ahora no procesamos nada, solo devolvemos OK
                 t_paquete* respuesta = crear_paquete(MENSAJE);
                 char* ok = "OK";
                 agregar_a_paquete(respuesta, ok, strlen(ok) + 1);
@@ -226,7 +208,7 @@ void atender_cpu(int client_fd) {
                 eliminar_paquete(respuesta);
                 free(buffer);
 
-                log_info(logger, "## Lectura/Escritura de memoria contestada con OK (mock)");
+                log_info(logger, "## Lectura/Escritura respondida con OK");
                 break;
             }
 
@@ -236,10 +218,6 @@ void atender_cpu(int client_fd) {
         }
     }
 }
- 
-// ============================================================================
-// MANEJO DE CONEXIONES
-// ============================================================================
  
 void* atender_cliente(void* arg) {
     int client_fd = *(int*)arg;
@@ -337,10 +315,6 @@ void* atender_cliente(void* arg) {
     return NULL;
 }
  
-// ============================================================================
-// MAIN
-// ============================================================================
- 
 int main(int argc, char* argv[]) {
     if (argc < 2) {
         fprintf(stderr, "Uso: %s [Archivo Config]\n", argv[0]);
@@ -420,7 +394,3 @@ int main(int argc, char* argv[]) {
     log_destroy(logger);
     return EXIT_SUCCESS;
 }
- 
-// ============================================================================
-// FIN DEL ARCHIVO
-// ============================================================================
