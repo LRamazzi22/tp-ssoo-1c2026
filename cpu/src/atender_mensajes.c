@@ -77,7 +77,8 @@ int check_interrupt(void) {
     }
     
     /* op deberia ser el codigo de INTERRUPCION definido en el protocolo */
-    if (op == INTERRUPCION_QUANTUM) {  // O el code_op que uses
+    if (op == INTERRUPCION_QUANTUM)
+    { // O el code_op que uses
         log_info(logger, "## Interrupción recibida");
         return 1;
     }

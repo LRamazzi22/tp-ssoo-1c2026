@@ -4,6 +4,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <semaphore.h>
 #include <commons/log.h>
 #include <commons/config.h>
 #include <utils/sockets.h>
@@ -16,6 +17,12 @@
 t_log* logger;
 int fd_kernel_memory;
 int cpu_socket_global = -1;
+int quantum_global = 0;
+t_pcb* pcb_en_ejecucion = NULL;
+extern t_list* cola_ready;
+extern pthread_mutex_t mutex_ready;
+extern pthread_cond_t cond_ready;
+sem_t sem_cpu_libre;
 
 void* atender_cliente(void* arg) {
     int client_fd = *(int*)arg;
@@ -36,6 +43,8 @@ void* atender_cliente(void* arg) {
             cpu_socket_global = client_fd;
 
             // Mandar PID 0 a la CPU para que empiece a ejecutar
+
+            // Verificar si es necesario, ya se realiza con el planificador(LUCAS)
            /*  t_paquete* paquete_pid = crear_paquete(EJECUTAR_PROCESO);
             agregar_int_a_paquete(paquete_pid, 0);  // PID = 0
             enviar_paquete(paquete_pid, client_fd);
@@ -74,8 +83,27 @@ void* atender_cliente(void* arg) {
                     log_info(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
 
                     // Por ahora: si es EXIT_PROC, logueamos fin del proceso
-                    if (motivo == EXIT_PROC) {
+                    if (motivo == EXIT) {
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
+                        free(pcb_en_ejecucion);
+                        sem_post(&sem_cpu_libre);
+                        pcb_en_ejecucion = NULL;
+                    }
+                    else if (motivo == MOTIVO_FIN_QUANTUM){
+                        log_info(logger, "## (%u) Desalojado por fin de quantum", pid);
+                        pcb_en_ejecucion->estado= READY;
+                        pthread_mutex_lock(&mutex_ready);
+                        list_add(cola_ready, pcb_en_ejecucion);
+                        pthread_mutex_unlock(&mutex_ready);
+
+                        pthread_cond_broadcast(&cond_ready);
+                        sem_post(&sem_cpu_libre);
+                        pcb_en_ejecucion = NULL;
+                    }
+                    else{
+                        log_info(logger, "## (%u) LLegue al else, el proceso se finalizo mal", pid);
+                        sem_post(&sem_cpu_libre);
+                        pcb_en_ejecucion = NULL;
                     }
                 }
             }
@@ -91,7 +119,7 @@ void* atender_cliente(void* arg) {
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;
         }
-    }
+    
 
     liberar_conexion(client_fd);
     return NULL;
@@ -115,6 +143,8 @@ int main(int argc, char* argv[]) {
     // Conectar a Kernel Memory (debe estar iniciado antes)
     char* ip_km = config_get_string_value(config, "IP_KERNEL_MEMORY");
     char* puerto_km = config_get_string_value(config, "PUERTO_KERNEL_MEMORY");
+    char* algoritmo_planificador = config_get_string_value(config, "PLANIFICATION_ALGORITHM");
+    quantum_global = config_get_int_value(config, "RR_QUANTUM");
 
     fd_kernel_memory = crear_conexion(logger, ip_km, puerto_km);
     if (fd_kernel_memory == -1) {
@@ -134,11 +164,14 @@ int main(int argc, char* argv[]) {
 
     log_info(logger, "## Conectado a Kernel Memory");
 
+    sem_init(&sem_cpu_libre, 0, 1); // El 1 es porque estoy testeando con un solo CPU
     /* Iniciar la planificación de largo plazo (mueve NEW->READY y escucha KM) */
     iniciar_planificacion_largo_plazo();
-    iniciar_planificacion_corto_plazo
+    iniciar_planificacion_corto_plazo(algoritmo_planificador);
     //    
     crear_proceso_nuevo(argv[2],0);
+    crear_proceso_nuevo(argv[2],11);
+    crear_proceso_nuevo(argv[2],12);
 
 
     // Avisar a KM qué archivo ejecuta el PID 0
