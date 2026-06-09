@@ -1,10 +1,10 @@
+#include "conexiones.h"
+#include "main.h"
 #include <utils/utils.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include "main.h"
-#include "ciclo_cpu.h"
 
 char* instruccion_a_decodificar = NULL;
 
@@ -61,7 +61,6 @@ int atender_kernel_memory(void) {
 
 int check_interrupt(void) {
     int op = 0;
-    // Sin bloquear: chequeamos si hay un int completo disponible
     ssize_t n = recv(cpu_cliente_kernel_scheduler, &op, sizeof(int), MSG_DONTWAIT | MSG_PEEK);
 
     if (n != (ssize_t)sizeof(int)) {
@@ -72,7 +71,6 @@ int check_interrupt(void) {
         return 0;
     }
 
-    // Lo consumimos en serio
     if (recv(cpu_cliente_kernel_scheduler, &op, sizeof(int), MSG_WAITALL) != (ssize_t)sizeof(int)) {
         return 0;
     }
