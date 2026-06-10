@@ -18,9 +18,11 @@ typedef struct {
     uint32_t pid;
     char** instrucciones;
     int num_instrucciones;
+    t_registros_cpu contexto;
 } t_proceso;
  
 t_list* lista_procesos = NULL;
+pthread_mutex_t mutex_lista_procesos = PTHREAD_MUTEX_INITIALIZER;
  
 char** cargar_instrucciones_desde_archivo(const char* ruta_archivo, int* cantidad) {
     log_debug(logger, "Intentando abrir: '%s'", ruta_archivo);
@@ -74,6 +76,15 @@ char** cargar_instrucciones_desde_archivo(const char* ruta_archivo, int* cantida
     
     return instrucciones;
 }
+
+static t_proceso* buscar_proceso(uint32_t pid){
+    for (int i = 0; i < list_size(lista_procesos); i++){
+        t_proceso* proc = (t_proceso*)list_get(lista_procesos, i);
+        if (proc->pid == pid) return proc;
+    }
+
+    return NULL;
+}
  
 void registrar_proceso(uint32_t pid, const char* ruta_archivo) {
     log_debug(logger, "registrar_proceso - PID: %u - ruta: '%s'", pid, ruta_archivo);
@@ -98,8 +109,12 @@ void registrar_proceso(uint32_t pid, const char* ruta_archivo) {
     nuevo_proceso->pid = pid;
     nuevo_proceso->instrucciones = instrucciones;
     nuevo_proceso->num_instrucciones = cantidad;
-    
+    memset(&nuevo_proceso->contexto, 0, sizeof(t_registros_cpu));
+
+
+    pthread_mutex_lock(&mutex_lista_procesos);
     list_add(lista_procesos, nuevo_proceso);
+    pthread_mutex_unlock(&mutex_lista_procesos);
     
     log_info(logger, "## PID: %u - Proceso Creado", pid);
 }
@@ -110,28 +125,27 @@ char* obtener_instruccion(uint32_t pid, int pc) {
         return NULL;
     }
     
-    for (int i = 0; i < list_size(lista_procesos); i++) {
-        t_proceso* proc = (t_proceso*)list_get(lista_procesos, i);
-        
-        if (proc->pid == pid) {
-            if (pc < 0 || pc >= proc->num_instrucciones) {
-                log_warning(logger, "PID: %u - PC: %d fuera de rango (máximo: %d)", 
-                            pid, pc, proc->num_instrucciones - 1);
-                return NULL;
-            }
-            
-            char* copia = malloc(strlen(proc->instrucciones[pc]) + 1);
-            if (copia == NULL) {
-                log_error(logger, "PID: %u - Error de memoria al copiar instrucción", pid);
-                return NULL;
-            }
-            strcpy(copia, proc->instrucciones[pc]);
-            return copia;
-        }
+    pthread_mutex_lock(&mutex_lista_procesos);
+    t_proceso* proc = buscar_proceso(pid);
+    if (proc == NULL) {
+        pthread_mutex_unlock(&mutex_lista_procesos);
+        log_error(logger, "PID: %u - Proceso no encontrado en memoria", pid);
+        return NULL;
     }
     
-    log_error(logger, "PID: %u - Proceso no encontrado en memoria", pid);
-    return NULL;
+    if (pc < 0 || pc >= proc->num_instrucciones) {
+        pthread_mutex_unlock(&mutex_lista_procesos);
+        log_warning(logger, "PID: %u - PC: %d fuera de rango (máximo: %d)",
+                    pid, pc, proc->num_instrucciones - 1);
+        return NULL;
+    }
+
+    char* copia = malloc(strlen(proc->instrucciones[pc]) + 1);
+    if (copia != NULL) strcpy(copia, proc->instrucciones[pc]);
+    pthread_mutex_unlock(&mutex_lista_procesos);
+
+    if (copia == NULL) log_error(logger, "PID: %u - Error de memoria al copiar instrucción", pid);
+    return copia;
 }
  
 void atender_cpu(int client_fd) {
@@ -209,6 +223,73 @@ void atender_cpu(int client_fd) {
                 free(buffer);
 
                 log_info(logger, "## Lectura/Escritura respondida con OK");
+                break;
+            }
+
+            case PEDIR_CONTEXTO: {
+                int tamanio_buffer = 0;
+                void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
+                if (buffer == NULL) break;
+
+                int desplazamiento = 0;
+                int tam_pid = 0;
+                memcpy(&tam_pid, buffer + desplazamiento, sizeof(int));
+                desplazamiento += sizeof(int);
+                uint32_t pid = 0;
+                memcpy(&pid, buffer + desplazamiento, tam_pid);
+                free(buffer);
+
+                pthread_mutex_lock(&mutex_lista_procesos);
+                t_proceso* proc = buscar_proceso(pid);
+                if (proc == NULL) {
+                    pthread_mutex_unlock(&mutex_lista_procesos);
+                    log_error(logger, "PEDIR_CONTEXTO - PID: %u no encontrado", pid);
+                    break;
+                }
+                t_registros_cpu contexto_copia = proc->contexto;
+                pthread_mutex_unlock(&mutex_lista_procesos);
+
+                // Por ahora no hay segmentos
+                int num_segmentos = 0;
+                t_paquete* respuesta = crear_paquete(PEDIR_CONTEXTO);
+                agregar_a_paquete(respuesta, &contexto_copia, sizeof(t_registros_cpu));
+                agregar_int_a_paquete(respuesta, num_segmentos);
+                enviar_paquete(respuesta, client_fd);
+                eliminar_paquete(respuesta);
+
+                log_debug(logger, "## PID: %u - Contexto enviado (PC: %u)", pid, contexto_copia.PC);
+                break;
+            }
+
+            case ACTUALIZAR_CONTEXTO: {
+                int tamanio_buffer = 0;
+                void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
+                if (buffer == NULL) break;
+
+                int desplazamiento = 0;
+                int tam_pid = 0;
+                memcpy(&tam_pid, buffer + desplazamiento, sizeof(int));
+                desplazamiento += sizeof(int);
+                uint32_t pid = 0;
+                memcpy(&pid, buffer + desplazamiento, tam_pid);
+                desplazamiento += tam_pid;
+
+                int tam_ctx = 0;
+                memcpy(&tam_ctx, buffer + desplazamiento, sizeof(int));
+                desplazamiento += sizeof(int);
+                t_registros_cpu nuevo_contexto;
+                memcpy(&nuevo_contexto, buffer + desplazamiento, sizeof(t_registros_cpu));
+                free(buffer);
+
+                pthread_mutex_lock(&mutex_lista_procesos);
+                t_proceso* proc = buscar_proceso(pid);
+                if (proc != NULL) {
+                    proc->contexto = nuevo_contexto;
+                    log_debug(logger, "## PID: %u - Contexto actualizado (PC: %u)", pid, nuevo_contexto.PC);
+                } else {
+                    log_error(logger, "ACTUALIZAR_CONTEXTO - PID: %u no encontrado", pid);
+                }
+                pthread_mutex_unlock(&mutex_lista_procesos);
                 break;
             }
 

@@ -65,6 +65,12 @@ typedef struct{
 
 }t_registros_cpu;
 
+typedef struct{
+    uint32_t id;
+    uint32_t base;
+    uint32_t limite;
+}t_segmento;
+
 typedef enum {
     NOOP,
     SET,

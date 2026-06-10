@@ -1,9 +1,12 @@
 #include "syscalls.h"
+#include "contexto.h"
 #include "main.h"
 #include <utils/utils.h>
 #include <string.h>
 
 void devolver_proceso_al_ks(int motivo, const char* nombre, const char* arg1, const char* arg2) {
+    actualizar_contexto_en_km();
+
     t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
     agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
     agregar_int_a_paquete(pkt, motivo);
