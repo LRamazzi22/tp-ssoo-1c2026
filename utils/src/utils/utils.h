@@ -47,7 +47,8 @@ typedef enum {
     EXIT = 1,
     INTERRUPCION = 2,
     SYSCALL_REQUEST_CODE = 3,
-    MOTIVO_FIN_QUANTUM = 4
+    MOTIVO_FIN_QUANTUM = 4,
+    SEG_FAULT = 5
 } t_motivo_devolucion;
 
 typedef struct{

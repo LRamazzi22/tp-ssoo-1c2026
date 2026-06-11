@@ -251,13 +251,15 @@ void atender_cpu(int client_fd) {
 
                 // Por ahora no hay segmentos
                 int num_segmentos = 0;
+                int segment_max_size_val = config_get_int_value(config_global, "SEGMENT_MAX_SIZE");
                 t_paquete* respuesta = crear_paquete(PEDIR_CONTEXTO);
                 agregar_a_paquete(respuesta, &contexto_copia, sizeof(t_registros_cpu));
                 agregar_int_a_paquete(respuesta, num_segmentos);
+                agregar_int_a_paquete(respuesta, segment_max_size_val);
                 enviar_paquete(respuesta, client_fd);
                 eliminar_paquete(respuesta);
 
-                log_debug(logger, "## PID: %u - Contexto enviado (PC: %u)", pid, contexto_copia.PC);
+                log_debug(logger, "## PID: %u - Contexto enviado (PC: %u, seg_max: %d)", pid, contexto_copia.PC, segment_max_size_val);
                 break;
             }
 

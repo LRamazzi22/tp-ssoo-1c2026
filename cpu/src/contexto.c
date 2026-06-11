@@ -5,7 +5,8 @@
 #include <string.h>
 
 t_segmento* tabla_segmentos = NULL;
-int num_segmentos   = 0;
+int num_segmentos = 0;
+uint32_t segment_max_size = 0;
 
 void pedir_contexto_a_km(void) {
     // Enviar pedido
@@ -14,7 +15,7 @@ void pedir_contexto_a_km(void) {
     enviar_paquete(pkt, cpu_cliente_kernel_memory);
     eliminar_paquete(pkt);
 
-    // Recibir respuesta (mismo op_code PEDIR_CONTEXTO usado como ACK)
+    // Recibir respuesta (mismo op_code PEDIR_CONTEXTO)
     int cod_op = recibir_operacion(cpu_cliente_kernel_memory);
     if (cod_op != PEDIR_CONTEXTO) {
         log_error(logger, "pedir_contexto: respuesta inesperada %d", cod_op);
@@ -37,23 +38,33 @@ void pedir_contexto_a_km(void) {
     memcpy(los_registros_de_la_cpu, buffer + desplazamiento, sizeof(t_registros_cpu));
     desplazamiento += tam_ctx;
 
-    // Leer tabla de segmentos
+    // Leer cantidad de segmentos
     int tam_num_seg = 0;
     memcpy(&tam_num_seg, buffer + desplazamiento, sizeof(int));
     desplazamiento += sizeof(int);
     int n = 0;
     memcpy(&n, buffer + desplazamiento, tam_num_seg);
+    desplazamiento += tam_num_seg;
 
+    //leer segment_max_size
+    int tam_segment_max_size = 0;
+    memcpy(&tam_segment_max_size, buffer + desplazamiento, sizeof(int));
+    desplazamiento += sizeof(int);
+    memcpy(&segment_max_size, buffer + desplazamiento, tam_segment_max_size);
+    desplazamiento += tam_segment_max_size;
+
+    // Leer cantidad de segmentos
     free(tabla_segmentos);
     num_segmentos = n;
     tabla_segmentos = (n > 0) ? malloc(sizeof(t_segmento) * n) : NULL;
 
     if (n > 0 && tabla_segmentos != NULL) {
         for (int i = 0; i < n; i++) {
-            desplazamiento += tam_num_seg;
-            memcpy(&tabla_segmentos[i].id,     buffer + desplazamiento, sizeof(uint32_t)); desplazamiento += sizeof(uint32_t);
-            memcpy(&tabla_segmentos[i].base,   buffer + desplazamiento, sizeof(uint32_t)); desplazamiento += sizeof(uint32_t);
-            memcpy(&tabla_segmentos[i].limite, buffer + desplazamiento, sizeof(uint32_t)); desplazamiento += sizeof(uint32_t);
+            int tam_seg = 0;
+            memcpy(&tam_seg, buffer + desplazamiento, sizeof(int));
+            desplazamiento += sizeof(int);
+            memcpy(&tabla_segmentos[i], buffer + desplazamiento, sizeof(t_segmento));
+            desplazamiento += tam_seg;
         }
     }
 
