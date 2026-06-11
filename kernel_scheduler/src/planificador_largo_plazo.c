@@ -12,9 +12,6 @@
 #include <planificador_largo_plazo.h>
 #include <utils/utils.h>
 
-
-
-
 /* Logger y descriptor del socket con Kernel Memory (definidos en main.c) */
 extern t_log* logger;
 extern int fd_kernel_memory;
@@ -58,7 +55,9 @@ void* planificador_new_to_ready(void* _unused){
 				pthread_mutex_lock(&mutex_ready);
 				list_add(cola_ready, pcb);
 				pthread_mutex_unlock(&mutex_ready);
-				log_info(logger, "Proceso pid=%u movido de NEW a READY", pcb->pid);
+				/* Actualizar estado (genera el log obligatorio) y avisar al planificador corto */
+				pcb_cambiar_estado(pcb, READY);
+				pthread_cond_signal(&cond_ready);
 			}
 		}
 		pthread_mutex_unlock(&mutex_new);
@@ -73,8 +72,10 @@ void* planificador_new_to_ready(void* _unused){
 
 static void finalizar_proceso(t_pcb* pcb, const char* motivo){
 	if (!pcb) return;
+	/* Cambiar estado a EXIT_PROCESS (genera log obligatorio) y destruir PCB correctamente */
+	pcb_cambiar_estado(pcb, EXIT_PROCESS);
 	log_info(logger, "## (%u) finalizó su ejecución con motivo de %s", pcb->pid, motivo);
-	free(pcb);
+	pcb_destruir(pcb);
 }
 
 /*
@@ -135,10 +136,11 @@ void* planificador_kernel_memory_listener(void* _unused){
 }
 
 void crear_proceso_nuevo(char* path_instrucciones, uint32_t pid){
-	t_pcb* nuevo_pcb = malloc(sizeof(t_pcb));
-	nuevo_pcb->pid = pid;
+	/* Crear PCB usando la función utilitaria para inicializar todos los campos */
+	t_pcb* nuevo_pcb = pcb_crear(pid, 0);
+	if (!nuevo_pcb) return;
 
-	log_info(logger, "## (%u) Se crea el proceso Estado: NEW", pid);
+	log_info(logger, "## (%u) Se crea el proceso - Estado: %s", nuevo_pcb->pid, pcb_nombre_estado(nuevo_pcb->estado));
 
 	pthread_mutex_lock(&mutex_new);
 	list_add(cola_new, nuevo_pcb);
