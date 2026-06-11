@@ -3,6 +3,7 @@
 #include "registros.h"
 #include "instrucciones.h"
 #include "syscalls.h"
+#include "mmu.h"
 #include "main.h"
 #include <stdint.h>
 #include <stdbool.h>
@@ -190,8 +191,71 @@ int ejecutar_instruccion(int codigo_instruccion) {
             break;
         }
 
-        case MOV_IN:
-        case MOV_OUT:
+        case MOV_IN: {
+            // MOV_IN REG  =>  REG = Memoria[SI]
+            if (instruccion_separada[1] == NULL) { resultado = -1; break; }
+            const char* reg_dest = instruccion_separada[1];
+
+            int tam_reg = 0;
+            void* ptr_reg = apuntar_a_registro(reg_dest, &tam_reg);
+            if (ptr_reg == NULL) {
+                log_error(logger, "MOV_IN: registro invalido [%s]", reg_dest);
+                resultado = -1; break;
+            }
+            uint32_t tam_bytes = (tam_reg == 8) ? 1 : 4;
+
+            uint32_t dir_logica = los_registros_de_la_cpu->SI;
+            uint32_t dir_fisica = 0;
+            if (mmu_traducir(dir_logica, tam_bytes, &dir_fisica) != 0) {
+                devolver_proceso_al_ks((int)SEG_FAULT, NULL, NULL, NULL);
+                resultado = RESULTADO_SYSCALL; break;
+            }
+
+            uint32_t valor = 0;
+            if (leer_memoria_fisica(dir_fisica, tam_bytes, &valor) != 0) {
+                resultado = -1; break;
+            }
+
+            if (tam_reg == 8)
+                *((uint8_t*)ptr_reg)  = (uint8_t)valor;
+            else
+                *((uint32_t*)ptr_reg) = valor;
+
+            log_info(logger, "## PID: %u - Ejecutando: MOV_IN - %s (SI:%u → fis:%u = %u)",
+                     pid_en_ejecucion, reg_dest, dir_logica, dir_fisica, valor);
+            break;
+        }
+
+        case MOV_OUT: {
+            // MOV_OUT REG  =>  Memoria[DI] = REG
+            if (instruccion_separada[1] == NULL) { resultado = -1; break; }
+            const char* reg_src = instruccion_separada[1];
+
+            uint32_t valor = 0;
+            if (!leer_registro_uint32(reg_src, &valor)) {
+                log_error(logger, "MOV_OUT: registro invalido [%s]", reg_src);
+                resultado = -1; break;
+            }
+
+            int tam_reg = 0;
+            apuntar_a_registro(reg_src, &tam_reg);
+            uint32_t tam_bytes = (tam_reg == 8) ? 1 : 4;
+
+            uint32_t dir_logica = los_registros_de_la_cpu->DI;
+            uint32_t dir_fisica = 0;
+            if (mmu_traducir(dir_logica, tam_bytes, &dir_fisica) != 0) {
+                devolver_proceso_al_ks((int)SEG_FAULT, NULL, NULL, NULL);
+                resultado = RESULTADO_SYSCALL; break;
+            }
+
+            if (escribir_memoria_fisica(dir_fisica, tam_bytes, &valor) != 0) {
+                resultado = -1; break;
+            }
+
+            log_info(logger, "## PID: %u - Ejecutando: MOV_OUT - %s (val:%u → DI:%u fis:%u)",
+                     pid_en_ejecucion, reg_src, valor, dir_logica, dir_fisica);
+            break;
+        }
         case COPY_MEM: {
             log_info(logger, "## PID: %u - Ejecutando: %s - %s",
                      pid_en_ejecucion,

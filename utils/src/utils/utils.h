@@ -30,7 +30,9 @@ typedef enum{
     ACTUALIZAR_CONTEXTO,
     PEDIR_CONTEXTO,
     INTERRUPCION_QUANTUM,
-    IO_FINALIZADA
+    IO_FINALIZADA,
+    LEER_MEMORIA,
+    ESCRIBIR_MEMORIA
 } op_code;
 
 typedef enum{

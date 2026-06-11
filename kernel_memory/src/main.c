@@ -13,6 +13,11 @@
  
 t_log* logger;
 t_config* config_global;
+
+// Memoria fisica simulada: un bloque flat de bytes.
+// En el futuro se reemplaza por almacenamiento real en Memory Stick.
+#define MEMORIA_FISICA_SIZE (1024 * 1024)  // 1 MB
+static uint8_t memoria_fisica[MEMORIA_FISICA_SIZE];
  
 typedef struct {
     uint32_t pid;
@@ -250,12 +255,21 @@ void atender_cpu(int client_fd) {
                 pthread_mutex_unlock(&mutex_lista_procesos);
 
                 // Por ahora no hay segmentos
-                int num_segmentos = 0;
+
+                //descomentar cuando se implemente mem alloc
+                //int num_segmentos = 0;
                 int segment_max_size_val = config_get_int_value(config_global, "SEGMENT_MAX_SIZE");
+
+                // Segmento de prueba: segmento 0, base 0, limite 1024
+                int num_segmentos_prueba = 1;
+                t_segmento seg_prueba = { .id = 0, .base = 0, .limite = 1024 };
+
                 t_paquete* respuesta = crear_paquete(PEDIR_CONTEXTO);
                 agregar_a_paquete(respuesta, &contexto_copia, sizeof(t_registros_cpu));
-                agregar_int_a_paquete(respuesta, num_segmentos);
+                //agregar_int_a_paquete(respuesta, num_segmentos);
+                agregar_int_a_paquete(respuesta, num_segmentos_prueba);
                 agregar_int_a_paquete(respuesta, segment_max_size_val);
+                agregar_a_paquete(respuesta, &seg_prueba, sizeof(t_segmento));
                 enviar_paquete(respuesta, client_fd);
                 eliminar_paquete(respuesta);
 
@@ -292,6 +306,82 @@ void atender_cpu(int client_fd) {
                     log_error(logger, "ACTUALIZAR_CONTEXTO - PID: %u no encontrado", pid);
                 }
                 pthread_mutex_unlock(&mutex_lista_procesos);
+                break;
+            }
+
+            case LEER_MEMORIA: {
+                int tamanio_buffer = 0;
+                void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
+                if (buffer == NULL) break;
+
+                int desp = 0;
+                int tam_pid = 0;
+                memcpy(&tam_pid, buffer + desp, sizeof(int)); desp += sizeof(int);
+                uint32_t pid = 0;
+                memcpy(&pid, buffer + desp, tam_pid); desp += tam_pid;
+
+                int tam_dir = 0;
+                memcpy(&tam_dir, buffer + desp, sizeof(int)); desp += sizeof(int);
+                uint32_t dir_fisica = 0;
+                memcpy(&dir_fisica, buffer + desp, tam_dir); desp += tam_dir;
+
+                int tam_size = 0;
+                memcpy(&tam_size, buffer + desp, sizeof(int)); desp += sizeof(int);
+                uint32_t tamanio = 0;
+                memcpy(&tamanio, buffer + desp, tam_size);
+                free(buffer);
+
+                if (dir_fisica + tamanio > MEMORIA_FISICA_SIZE) {
+                    log_error(logger, "LEER_MEMORIA - PID: %u - dir_fisica %u fuera de rango", pid, dir_fisica);
+                    tamanio = 0;
+                }
+
+                log_info(logger, "## PID: %u - Leer Memoria - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
+
+                t_paquete* respuesta = crear_paquete(LEER_MEMORIA);
+                agregar_a_paquete(respuesta, memoria_fisica + dir_fisica, tamanio);
+                enviar_paquete(respuesta, client_fd);
+                eliminar_paquete(respuesta);
+                break;
+            }
+
+            case ESCRIBIR_MEMORIA: {
+                int tamanio_buffer = 0;
+                void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
+                if (buffer == NULL) break;
+
+                int desp = 0;
+                int tam_pid = 0;
+                memcpy(&tam_pid, buffer + desp, sizeof(int)); desp += sizeof(int);
+                uint32_t pid = 0;
+                memcpy(&pid, buffer + desp, tam_pid); desp += tam_pid;
+
+                int tam_dir = 0;
+                memcpy(&tam_dir, buffer + desp, sizeof(int)); desp += sizeof(int);
+                uint32_t dir_fisica = 0;
+                memcpy(&dir_fisica, buffer + desp, tam_dir); desp += tam_dir;
+
+                int tam_size = 0;
+                memcpy(&tam_size, buffer + desp, sizeof(int)); desp += sizeof(int);
+                uint32_t tamanio = 0;
+                memcpy(&tamanio, buffer + desp, tam_size); desp += tam_size;
+
+                int tam_datos = 0;
+                memcpy(&tam_datos, buffer + desp, sizeof(int)); desp += sizeof(int);
+
+                if (dir_fisica + tamanio <= MEMORIA_FISICA_SIZE && tam_datos >= (int)tamanio) {
+                    memcpy(memoria_fisica + dir_fisica, buffer + desp, tamanio);
+                } else {
+                    log_error(logger, "ESCRIBIR_MEMORIA - PID: %u - dir_fisica %u fuera de rango o datos insuficientes", pid, dir_fisica);
+                }
+                free(buffer);
+
+                log_info(logger, "## PID: %u - Escribir Memoria - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
+
+                t_paquete* respuesta = crear_paquete(ESCRIBIR_MEMORIA);
+                agregar_int_a_paquete(respuesta, 0);  // ACK
+                enviar_paquete(respuesta, client_fd);
+                eliminar_paquete(respuesta);
                 break;
             }
 
