@@ -58,6 +58,29 @@ void algoritmo_colas_multinivel(){
 
 }
 
+// Nota: estas funciones asumen que el llamador ya posee `mutex_ready`
+// para proteger el acceso a `cola_ready`.
+t_pcb* algoritmo_fifo(){
+    if (list_is_empty(cola_ready)) {
+        return NULL;
+    }
+    return list_remove(cola_ready, 0);
+}
+
+t_pcb* algoritmo_round_robin(){
+    t_pcb* pcb = algoritmo_fifo();
+    if (pcb != NULL) {
+        t_args_quantum* args = malloc(sizeof(t_args_quantum));
+        args->pid = pcb->pid;
+        args->socket_cpu = cpu_socket_global;
+
+        pthread_t hilo_quantum;
+        pthread_create(&hilo_quantum, NULL, hilo_cronometro_quantum, args);
+        pthread_detach(hilo_quantum);
+    }
+    return pcb;
+}
+
 void* hilo_planificador_corto_plazo(void* _unused) {
     while(1) {
         sem_wait(&sem_cpu_libre);
@@ -71,22 +94,12 @@ void* hilo_planificador_corto_plazo(void* _unused) {
         t_pcb* pcb_a_ejecutar = NULL;
 
         if (strcmp(algoritmo, "FIFO") == 0) {
-            pcb_a_ejecutar = list_remove(cola_ready, 0); 
-        } 
-        else if (strcmp(algoritmo, "RR") == 0) {
-            pcb_a_ejecutar = list_remove(cola_ready, 0); 
-            t_args_quantum* args = malloc(sizeof(t_args_quantum));
-            args->pid = pcb_a_ejecutar->pid;
-            args->socket_cpu = cpu_socket_global;
-
-            pthread_t hilo_quantum;
-            pthread_create(&hilo_quantum, NULL, hilo_cronometro_quantum, args);
-            pthread_detach(hilo_quantum);
-        } 
-        else if (strcmp(algoritmo, "CMN") == 0) {
-            // algoritmo_colas_multinivel();
-        } 
-        else {
+            pcb_a_ejecutar = algoritmo_fifo();
+        } else if (strcmp(algoritmo, "RR") == 0) {
+            pcb_a_ejecutar = algoritmo_round_robin();
+        } else if (strcmp(algoritmo, "CMN") == 0) {
+            // pcb_a_ejecutar = algoritmo_colas_multinivel(); // pendiente
+        } else {
             log_error(logger, "Algoritmo de planificacion no reconocido: %s", algoritmo);
         }
         pthread_mutex_unlock(&mutex_ready);
