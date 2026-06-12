@@ -30,7 +30,9 @@ typedef enum{
     ACTUALIZAR_CONTEXTO,
     PEDIR_CONTEXTO,
     INTERRUPCION_QUANTUM,
-    IO_FINALIZADA
+    IO_FINALIZADA,
+    LEER_MEMORIA,
+    ESCRIBIR_MEMORIA
 } op_code;
 
 typedef enum{
@@ -47,7 +49,8 @@ typedef enum {
     EXIT = 1,
     INTERRUPCION = 2,
     SYSCALL_REQUEST_CODE = 3,
-    MOTIVO_FIN_QUANTUM = 4
+    MOTIVO_FIN_QUANTUM = 4,
+    SEG_FAULT = 5
 } t_motivo_devolucion;
 
 typedef struct{
@@ -64,6 +67,12 @@ typedef struct{
     uint32_t DI; //direccion logica de memoria destino
 
 }t_registros_cpu;
+
+typedef struct{
+    uint32_t id;
+    uint32_t base;
+    uint32_t limite;
+}t_segmento;
 
 typedef enum {
     NOOP,
