@@ -256,11 +256,41 @@ int ejecutar_instruccion(int codigo_instruccion) {
                      pid_en_ejecucion, reg_src, valor, dir_logica, dir_fisica);
             break;
         }
+        
         case COPY_MEM: {
-            log_info(logger, "## PID: %u - Ejecutando: %s - %s",
-                     pid_en_ejecucion,
-                     instruccion_separada[0],
-                     instruccion_separada[1] ? instruccion_separada[1] : "");
+            // COPY_MEM tamanio  =>  Memoria[DI] = Memoria[SI] (tamanio bytes)
+            if (instruccion_separada[1] == NULL) { resultado = -1; break; }
+            uint32_t tamanio = (uint32_t)atoi(instruccion_separada[1]);
+            if (tamanio == 0) { resultado = -1; break; }
+
+            uint32_t dir_fisica_src = 0;
+            if (mmu_traducir(los_registros_de_la_cpu->SI, tamanio, &dir_fisica_src) != 0) {
+                devolver_proceso_al_ks((int)SEG_FAULT, NULL, NULL, NULL);
+                resultado = RESULTADO_SYSCALL; break;
+            }
+
+            uint32_t dir_fisica_dst = 0;
+            if (mmu_traducir(los_registros_de_la_cpu->DI, tamanio, &dir_fisica_dst) != 0) {
+                devolver_proceso_al_ks((int)SEG_FAULT, NULL, NULL, NULL);
+                resultado = RESULTADO_SYSCALL; break;
+            }
+
+            void* buffer_copia = malloc(tamanio);
+            if (buffer_copia == NULL) { resultado = -1; break; }
+
+            if (leer_memoria_fisica(dir_fisica_src, tamanio, buffer_copia) != 0) {
+                free(buffer_copia); resultado = -1; break;
+            }
+
+            if (escribir_memoria_fisica(dir_fisica_dst, tamanio, buffer_copia) != 0) {
+                free(buffer_copia); resultado = -1; break;
+            }
+
+            free(buffer_copia);
+            log_info(logger, "## PID: %u - Ejecutando: COPY_MEM - %u bytes (SI:%u fis:%u → DI:%u fis:%u)",
+                     pid_en_ejecucion, tamanio,
+                     los_registros_de_la_cpu->SI, dir_fisica_src,
+                     los_registros_de_la_cpu->DI, dir_fisica_dst);
             break;
         }
 
