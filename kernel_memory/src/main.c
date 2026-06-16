@@ -466,8 +466,72 @@ void* atender_cliente(void* arg) {
         
         case MODULO_MEMORY_STICK: {
             log_info(logger, "## Memory Stick de %s bytes Conectada", identificador);
+
+            // --- INICIO DEL TEST DE ESCRITURA ---
+            log_info(logger, "[TEST] Iniciando prueba de escritura hacia el Memory Stick...");
+
+            uint32_t dir_fisica_test = 0; 
+            char* texto_test = "HOLA_MEMORIA";
+            uint32_t tamanio_test = strlen(texto_test) + 1; // +1 para el caracter nulo \0
+
+            // OJO ACÁ: Usá el enum que tengas definido en tu protocol.h (ej: ESCRIBIR_MEMORIA o ESCRITURA_MEMORIA)
+            t_paquete* paquete_test = crear_paquete(ESCRIBIR_MEMORIA); 
+            
+            agregar_a_paquete(paquete_test, &dir_fisica_test, sizeof(uint32_t));
+            agregar_a_paquete(paquete_test, &tamanio_test, sizeof(uint32_t));
+            agregar_a_paquete(paquete_test, texto_test, tamanio_test);
+
+            enviar_paquete(paquete_test, client_fd);
+            eliminar_paquete(paquete_test);
+
+            log_info(logger, "[TEST] Paquete enviado. Esperando el retardo del Memory Stick...");
+
+            // Esperamos el ACK (la confirmación)
+            int respuesta_ms = recibir_operacion(client_fd);
+
+            // OJO ACÁ 2: Usá el enum de confirmación que devuelva tu Memory Stick (ej: OK o MENSAJE)
+            if (respuesta_ms == IO_FINALIZADA) { 
+                t_list* paquete_ok = recibir_paquete(client_fd);
+                list_destroy_and_destroy_elements(paquete_ok, free);
+                log_info(logger, "[TEST] ¡Éxito total! El Memory Stick confirmó la escritura.");
+            } else {
+                log_error(logger, "[TEST] Falló. El Memory Stick contestó con el código: %d", respuesta_ms);
+            }
+            // --- FIN DEL TEST ---
+            // ... (Acá termina tu test de escritura y te tira el éxito) ...
+
+            // --- INICIO DEL TEST DE LECTURA ---
+            log_info(logger, "[TEST] Iniciando prueba de lectura... Pidiendo los datos de vuelta.");
+
+            t_paquete* paquete_lectura = crear_paquete(LEER_MEMORIA);
+            // Pedimos leer en la misma dirección y con el mismo tamaño que escribimos antes
+            agregar_a_paquete(paquete_lectura, &dir_fisica_test, sizeof(uint32_t));
+            agregar_a_paquete(paquete_lectura, &tamanio_test, sizeof(uint32_t));
+
+            enviar_paquete(paquete_lectura, client_fd);
+            eliminar_paquete(paquete_lectura);
+
+            // Esperamos la respuesta con los datos
+            int cod_op_lectura = recibir_operacion(client_fd);
+
+            if (cod_op_lectura == IO_FINALIZADA) { // O el enum que hayas usado en el Memory Stick para responder
+                t_list* paquete_respuesta = recibir_paquete(client_fd);
+                
+                // Extraemos el string que nos mandó el Memory Stick
+                char* texto_recibido = (char*)list_get(paquete_respuesta, 0);
+
+                log_info(logger, "[TEST] ¡Magia pura! El Memory Stick nos devolvió este texto: %s", texto_recibido);
+
+                list_destroy_and_destroy_elements(paquete_respuesta, free);
+            } else {
+                log_error(logger, "[TEST] Falló la lectura. Código recibido: %d", cod_op_lectura);
+            }
+            // --- FIN DEL TEST DE LECTURA ---
+
+            // Mantenemos la conexión abierta para que no se muera el hilo
             char buf;
             while (recv(client_fd, &buf, 1, 0) > 0);
+            
             break;
         }
         
