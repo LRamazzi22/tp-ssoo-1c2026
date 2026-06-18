@@ -3,14 +3,7 @@
 
 #include <stdint.h>
 #include <commons/collections/list.h>
-#include <utils.h>
-
-
-typedef struct {
-    uint32_t id;
-    uint32_t base;
-    uint32_t limite;
-} t_segmento;
+#include <utils/utils.h>
 
 typedef struct {
     uint32_t base;     

@@ -142,6 +142,16 @@ static void procesar_devolver_proceso(int client_fd, const char* identificador) 
             }
             sem_post(&sem_cpu_libre);
         }
+    } else if (motivo == SEG_FAULT) {
+        pthread_mutex_lock(&mutex_km_write);
+        t_paquete* pkt_exit = crear_paquete(FINALIZAR_PROCESO_KM);
+        agregar_a_paquete(pkt_exit, &pid, sizeof(uint32_t));
+        enviar_paquete(pkt_exit, fd_kernel_memory);
+        eliminar_paquete(pkt_exit);
+        pthread_mutex_unlock(&mutex_km_write);
+
+        finalizar_proceso_en_ejecucion(pid, "SEG_FAULT");
+        sem_post(&sem_cpu_libre);
     } else {
         log_warning(logger, "Motivo de devolución desconocido: %d (PID %u)", motivo, pid);
         sem_post(&sem_cpu_libre);
