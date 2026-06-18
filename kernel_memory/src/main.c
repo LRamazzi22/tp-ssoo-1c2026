@@ -10,22 +10,20 @@
 #include <utils/utils.h>
 #include <commons/collections/list.h>
 #include <errno.h>
- 
+#include <estructuras.h>
+#include <algoritmos.h>
+
 t_log* logger;
 t_config* config_global;
 
 // Memoria fisica simulada: un bloque flat de bytes.
 // En el futuro se reemplaza por almacenamiento real en Memory Stick.
-#define MEMORIA_FISICA_SIZE (1024 * 1024)  // 1 MB
-static uint8_t memoria_fisica[MEMORIA_FISICA_SIZE];
- 
-typedef struct {
-    uint32_t pid;
-    char** instrucciones;
-    int num_instrucciones;
-    t_registros_cpu contexto;
-} t_proceso;
- 
+
+uint32_t memoria_total_conectada = 0; // Nos va a servir para calcular las bases
+pthread_mutex_t mutex_huecos = PTHREAD_MUTEX_INITIALIZER;
+
+
+t_list* lista_huecos_libres = NULL;
 t_list* lista_procesos = NULL;
 pthread_mutex_t mutex_lista_procesos = PTHREAD_MUTEX_INITIALIZER;
  
@@ -308,7 +306,7 @@ void atender_cpu(int client_fd) {
                 pthread_mutex_unlock(&mutex_lista_procesos);
                 break;
             }
-
+/* LA LECTURA Y ESCRITURA DE LA MEMORIA DESDE EL CPU SE HACE DIRECTAMENTE AL MS (LUCAS)
             case LEER_MEMORIA: {
                 int tamanio_buffer = 0;
                 void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
@@ -384,7 +382,7 @@ void atender_cpu(int client_fd) {
                 eliminar_paquete(respuesta);
                 break;
             }
-
+*/
             default:
                 log_warning(logger, "CPU envió operación desconocida: %d", cod_op);
                 break;
@@ -465,6 +463,25 @@ void* atender_cliente(void* arg) {
 }
         
         case MODULO_MEMORY_STICK: {
+            uint32_t tamanio_stick = (uint32_t)atoi(identificador);
+
+            // Calculamos dónde arranca este nuevo stick en nuestra "memoria plana"
+            pthread_mutex_lock(&mutex_huecos);
+            
+            uint32_t base_asignada = memoria_total_conectada;
+            memoria_total_conectada += tamanio_stick;
+
+            // Creamos el hueco libre gigante que representa a este stick
+            t_hueco_libre* nuevo_hueco = malloc(sizeof(t_hueco_libre));
+            nuevo_hueco->base = base_asignada;
+            nuevo_hueco->tamanio = tamanio_stick;
+
+            // Lo metemos en la lista global
+            list_add(lista_huecos_libres, nuevo_hueco);
+            
+            pthread_mutex_unlock(&mutex_huecos);
+
+            log_info(logger, "## Memory Stick Conectado - Base asignada: %u - Tamaño: %u", base_asignada, tamanio_stick);
             log_info(logger, "## Memory Stick de %s bytes Conectada", identificador);
 
             // --- INICIO DEL TEST DE ESCRITURA ---
@@ -565,6 +582,7 @@ int main(int argc, char* argv[]) {
     }
     
     config_global = config;
+
  
     logger = log_create("kernel_memory.log", "KERNEL_MEMORY", true,
                          log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
@@ -574,6 +592,9 @@ int main(int argc, char* argv[]) {
         config_destroy(config);
         return EXIT_FAILURE;
     }
+
+    char* algoritmo_str = config_get_string_value(config_global, "ALLOCATION_STRATEGY");
+    inicializar_algoritmo(algoritmo_str);
  
     lista_procesos = list_create();
     if (lista_procesos == NULL) {
@@ -583,6 +604,14 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
  
+    lista_huecos_libres = list_create();
+    if (lista_huecos_libres == NULL) {
+        log_error(logger, "Error al crear lista de huecos libres");
+        config_destroy(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+
     char* puerto = config_get_string_value(config, "PUERTO_ESCUCHA");
     if (puerto == NULL) {
         log_error(logger, "PUERTO_ESCUCHA no definido en configuración");
