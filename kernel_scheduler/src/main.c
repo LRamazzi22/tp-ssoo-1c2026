@@ -21,7 +21,7 @@ int quantum_global = 0;
 t_pcb* pcb_en_ejecucion = NULL;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
-extern pthread_cond_t cond_ready;
+extern sem_t sem_ready;
 sem_t sem_cpu_libre;
 
 void* atender_cliente(void* arg) {
@@ -96,7 +96,7 @@ void* atender_cliente(void* arg) {
                         list_add(cola_ready, pcb_en_ejecucion);
                         pthread_mutex_unlock(&mutex_ready);
 
-                        pthread_cond_broadcast(&cond_ready);
+                        sem_post(&sem_ready);
                         sem_post(&sem_cpu_libre);
                         pcb_en_ejecucion = NULL;
                     }

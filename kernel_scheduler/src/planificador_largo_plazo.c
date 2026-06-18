@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <semaphore.h>
 
 #include <commons/collections/list.h>
 #include <commons/log.h>
@@ -23,7 +24,7 @@ t_list* cola_ready; // lista de t_pcb* en estado READY
 /* Sincronización para acceso concurrente a las colas */
 static pthread_mutex_t mutex_new = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
-pthread_cond_t cond_ready = PTHREAD_COND_INITIALIZER; // notifica al planificador corto plazo
+sem_t sem_ready; // contador de PCBs en READY, notifica al planificador corto plazo
 
 /* Sincronización para BSOD (corrupción de memoria) */
 static pthread_mutex_t mutex_bsod = PTHREAD_MUTEX_INITIALIZER;
@@ -32,6 +33,8 @@ static bool bsod_flag = false;
 void iniciar_planificacion_largo_plazo(){
     cola_new = list_create();
 	cola_ready = list_create();
+
+	sem_init(&sem_ready, 0, 0);
 
 	pthread_t hilo_new_to_ready;
 	pthread_create(&hilo_new_to_ready, NULL, planificador_new_to_ready, NULL);
@@ -57,11 +60,10 @@ void* planificador_new_to_ready(void* _unused){
 				pthread_mutex_unlock(&mutex_ready);
 				/* Actualizar estado (genera el log obligatorio) y avisar al planificador corto */
 				pcb_cambiar_estado(pcb, READY);
-				pthread_cond_signal(&cond_ready);
+				sem_post(&sem_ready);
 			}
 		}
 		pthread_mutex_unlock(&mutex_new);
-		pthread_cond_broadcast(&cond_ready);
 		sleep(1);
 		pthread_mutex_lock(&mutex_bsod);
 		bsod = bsod_flag;

@@ -11,7 +11,7 @@
 extern t_log* logger;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
-extern pthread_cond_t cond_ready;
+extern sem_t sem_ready;
 extern int cpu_socket_global;
 extern int quantum_global;
 extern t_pcb* pcb_en_ejecucion;
@@ -79,12 +79,10 @@ t_pcb* algoritmo_round_robin(){
 void* hilo_planificador_corto_plazo(void* _unused) {
     while(1) {
         sem_wait(&sem_cpu_libre);
+        /* Esperar a que haya un PCB en READY */
+        sem_wait(&sem_ready);
         pthread_mutex_lock(&mutex_ready);
-        
-        while(list_is_empty(cola_ready)) {
-            pthread_cond_wait(&cond_ready, &mutex_ready);
-        }
-       
+
         t_pcb* pcb_a_ejecutar = NULL;
 
         if (strcmp(algoritmo, "FIFO") == 0) {
