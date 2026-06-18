@@ -12,25 +12,25 @@
 #include <planificador_largo_plazo.h>
 
 extern t_log* logger;
+extern int fd_kernel_memory;
 
 t_resultado_syscall syscall_handler_procesar(uint32_t pid,
                                              const char* nombre,
                                              const char* parametro1,
                                              const char* parametro2) {
-    if (nombre == NULL) {
-        log_error(logger, "Llegó una syscall sin nombre del PID %u", pid);
+    if (!nombre) {
+        log_error(logger, "Syscall sin nombre del PID %u", pid);
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 
     log_info(logger, "## (%u) - Solicitó syscall: %s", pid, nombre);
 
     t_pcb* pcb = buscar_pcb_por_pid(pid);
-    if (pcb == NULL) {
-        log_error(logger, "PID %u no aparece en la tabla, no puedo procesar %s", pid, nombre);
+    if (!pcb) {
+        log_error(logger, "PID %u no encontrado para syscall %s", pid, nombre);
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 
-    // IO: mando el pedido al manager y bloqueo el proceso
     if (strcmp(nombre, "SLEEP") == 0) {
         int tiempo_ms = parametro1 ? atoi(parametro1) : 0;
         pcb_cambiar_estado(pcb, BLOCK);
@@ -39,7 +39,6 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
     }
 
     if (strcmp(nombre, "STDOUT") == 0) {
-        // En CP2 todavía no tenemos memoria, mandamos un texto armado con los registros
         char texto[128];
         snprintf(texto, sizeof(texto), "%s %s",
                  parametro1 ? parametro1 : "",
@@ -56,7 +55,6 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
 
-    // Mutex
     if (strcmp(nombre, "MUTEX_CREATE") == 0) {
         mutex_manager_crear(pid, parametro1 ? parametro1 : "MUTEX_SIN_NOMBRE");
         return SYSCALL_RESULTADO_CONTINUAR;
@@ -65,7 +63,6 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
     if (strcmp(nombre, "MUTEX_LOCK") == 0) {
         bool obtenido = mutex_manager_lock(pcb, parametro1 ? parametro1 : "");
         if (!obtenido) {
-            // El mutex estaba tomado, el proceso queda esperando en la cola del mutex
             pcb_cambiar_estado(pcb, BLOCK);
             return SYSCALL_RESULTADO_BLOQUEAR;
         }
@@ -77,21 +74,60 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 
-    // Disparar otro proceso
     if (strcmp(nombre, "INIT_PROC") == 0) {
         const char* archivo = parametro1 ? parametro1 : "";
-        uint32_t prioridad = parametro2 ? (uint32_t)atoi(parametro2) : 0;
+        uint32_t prioridad  = parametro2 ? (uint32_t)atoi(parametro2) : 0;
         crear_proceso_nuevo((char*)archivo, prioridad);
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 
-    // Memoria todavía no implementada en CP2, le contestamos OK y seguimos
-    if (strcmp(nombre, "MEM_ALLOC") == 0 || strcmp(nombre, "MEM_FREE") == 0) {
-        log_info(logger, "## (%u) - %s respondida con OK", pid, nombre);
+    if (strcmp(nombre, "MEM_ALLOC") == 0) {
+        uint32_t seg_id  = parametro1 ? (uint32_t)atoi(parametro1) : 0;
+        uint32_t tamanio = parametro2 ? (uint32_t)atoi(parametro2) : 0;
+
+        if (tamanio == 0) {
+            log_warning(logger, "## (%u) MEM_ALLOC con tamaño 0, ignorando", pid);
+            return SYSCALL_RESULTADO_CONTINUAR;
+        }
+
+        /* Enviar CREAR_SEGMENTO a KM */
+        pthread_mutex_lock(&mutex_km_write);
+        t_paquete* pkt = crear_paquete(CREAR_SEGMENTO);
+        agregar_a_paquete(pkt, &pid,     sizeof(uint32_t));
+        agregar_a_paquete(pkt, &seg_id,  sizeof(uint32_t));
+        agregar_a_paquete(pkt, &tamanio, sizeof(uint32_t));
+        enviar_paquete(pkt, fd_kernel_memory);
+        eliminar_paquete(pkt);
+        pthread_mutex_unlock(&mutex_km_write);
+
+        /* Bloquear proceso hasta recibir RESULTADO_CREAR_SEGMENTO del listener */
+        pcb_cambiar_estado(pcb, BLOCK);
+        return SYSCALL_RESULTADO_BLOQUEAR;
+    }
+
+    if (strcmp(nombre, "MEM_FREE") == 0) {
+        uint32_t seg_id = parametro1 ? (uint32_t)atoi(parametro1) : 0;
+
+        pthread_mutex_lock(&mutex_km_write);
+        t_paquete* pkt = crear_paquete(ELIMINAR_SEGMENTO);
+        agregar_a_paquete(pkt, &pid,    sizeof(uint32_t));
+        agregar_a_paquete(pkt, &seg_id, sizeof(uint32_t));
+        enviar_paquete(pkt, fd_kernel_memory);
+        eliminar_paquete(pkt);
+        pthread_mutex_unlock(&mutex_km_write);
+
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 
     if (strcmp(nombre, "EXIT") == 0) {
+        /* Notificar a KM para liberar segmentos */
+        pthread_mutex_lock(&mutex_km_write);
+        t_paquete* pkt = crear_paquete(FINALIZAR_PROCESO_KM);
+        agregar_a_paquete(pkt, &pid, sizeof(uint32_t));
+        enviar_paquete(pkt, fd_kernel_memory);
+        eliminar_paquete(pkt);
+        pthread_mutex_unlock(&mutex_km_write);
+
         return SYSCALL_RESULTADO_FINALIZAR;
     }
 

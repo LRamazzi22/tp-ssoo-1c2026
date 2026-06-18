@@ -91,6 +91,14 @@ static void procesar_devolver_proceso(int client_fd, const char* identificador) 
     log_debug(logger, "PID %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
 
     if (motivo == EXIT) {
+        /* Notificar a KM para liberar segmentos */
+        pthread_mutex_lock(&mutex_km_write);
+        t_paquete* pkt_exit = crear_paquete(FINALIZAR_PROCESO_KM);
+        agregar_a_paquete(pkt_exit, &pid, sizeof(uint32_t));
+        enviar_paquete(pkt_exit, fd_kernel_memory);
+        eliminar_paquete(pkt_exit);
+        pthread_mutex_unlock(&mutex_km_write);
+
         finalizar_proceso_en_ejecucion(pid, "EXIT");
         sem_post(&sem_cpu_libre);
     } else if (motivo == MOTIVO_FIN_QUANTUM || motivo == INTERRUPCION) {
