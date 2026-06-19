@@ -64,7 +64,7 @@ t_pcb* algoritmo_colas_multinivel(){
             best_idx = i;
         }
     }
-    // Remover y devolver el PCB más prioritario
+
     return list_remove(cola_ready, best_idx);
 }
 
@@ -107,10 +107,10 @@ void notificar_cambio_prioridad(t_pcb* pcb) {
     if (desalojo_entre_colas && pcb_en_ejecucion != NULL
             && pcb->prioridad_actual > pcb_en_ejecucion->prioridad_actual) {
         if (cpu_socket_global != -1) {
-            t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
-            agregar_int_a_paquete(paquete_interrupcion, pcb_en_ejecucion->pid);
-            enviar_paquete(paquete_interrupcion, cpu_socket_global);
-            eliminar_paquete(paquete_interrupcion);
+            t_paquete* interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
+            agregar_int_a_paquete(interrupcion, pcb_en_ejecucion->pid);
+            enviar_paquete(interrupcion, cpu_socket_global);
+            eliminar_paquete(interrupcion);
             log_info(logger, "## (%u) Prioridad: %u - Desalojado por cola más prioritaria por el proceso %u con prioridad %u",
                 pcb_en_ejecucion->pid, pcb_en_ejecucion->prioridad_actual,
                 pcb->pid, pcb->prioridad_actual);
@@ -132,7 +132,7 @@ void* hilo_planificador_corto_plazo(void* _unused) {
         } else if (strcmp(algoritmo, "RR") == 0) {
             pcb_a_ejecutar = algoritmo_round_robin();
         } else if (strcmp(algoritmo, "CMN") == 0) {
-            pcb_a_ejecutar = algoritmo_colas_multinivel(); // PENDIENTE!!
+            pcb_a_ejecutar = algoritmo_colas_multinivel();
         } else {
             log_error(logger, "Algoritmo de planificacion no reconocido: %s", algoritmo);
         }
