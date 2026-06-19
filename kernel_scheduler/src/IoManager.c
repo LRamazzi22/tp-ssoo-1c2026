@@ -259,10 +259,10 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
                 pthread_mutex_unlock(&mutex_km_write);
                 
                 //LAS TRES LINEAS DE ABAJO NO DEBERIAN IR (LUCAS)
-                usleep(500000);
+                //usleep(5000000);
 
-                t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
-                mover_a_ready(pcb);
+                //t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
+                //mover_a_ready(pcb);
                 // ¡IMPORTANTE! Acá el hilo de IO termina. 
                 // NO movemos a READY. Dejamos que el listener lo haga después.
             }

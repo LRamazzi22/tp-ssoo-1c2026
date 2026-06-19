@@ -36,7 +36,7 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         uint32_t dir_fisica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
         uint32_t tamanio = parametro2 ? (uint32_t)atoi(parametro2) : 0;
 
-        // 1. Pedir los bytes reales a Kernel Memory
+        // 1. Pedimos los bytes a KM
         pthread_mutex_lock(&mutex_km_write);
         t_paquete* pkt = crear_paquete(LEER_MEMORIA);
         agregar_a_paquete(pkt, &pid, sizeof(uint32_t));
@@ -44,21 +44,12 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         agregar_a_paquete(pkt, &tamanio, sizeof(uint32_t));
         enviar_paquete(pkt, fd_kernel_memory);
         eliminar_paquete(pkt);
-
-        // 2. Esperar respuesta de KM (El pasamanos)
-        int cod_op = recibir_operacion(fd_kernel_memory);
-        char* texto_leido = NULL;
-        if (cod_op == LEER_MEMORIA || cod_op == IO_FINALIZADA) { // Depende del enum que devuelva tu KM
-            t_list* paquete_km = recibir_paquete(fd_kernel_memory);
-            texto_leido = strdup((char*)list_get(paquete_km, 0));
-            list_destroy_and_destroy_elements(paquete_km, free);
-        }
         pthread_mutex_unlock(&mutex_km_write);
 
-        // 3. Mandar el texto real a la consola IO
+        // ¡ATENCIÓN ACÁ! 
+        // No hay ningún recibir_operacion(). 
+        // Bloqueamos el proceso y dejamos que el Listener atrape la respuesta.
         pcb_cambiar_estado(pcb, BLOCK);
-        io_manager_encolar_bloqueado("STDOUT", pcb, 0, 0, texto_leido);
-        free(texto_leido);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
 

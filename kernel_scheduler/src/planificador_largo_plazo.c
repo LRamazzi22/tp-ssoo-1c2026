@@ -7,6 +7,7 @@
 
 #include <commons/collections/list.h>
 #include <commons/log.h>
+#include <IoManager.h>
 
 #include <planificador_largo_plazo.h>
 
@@ -140,21 +141,76 @@ void* planificador_kernel_memory_listener(void* _unused) {
             log_info(logger, "## Nueva Memory Stick conectada (%d bytes disponibles)", bytes);
             break;
         }
+        
+        case RESPUESTA_LECTURA_MEMORIA: {
+            
 
-        //deberia ir escritura_ok pero voy a probar con IO_FINALIZADA
-        case IO_FINALIZADA: {
             t_list* paquete = recibir_paquete(fd_kernel_memory);
+            if (paquete == NULL) {
+                log_error(logger, "[ERROR] El paquete recibido es NULL");
+                break;
+            }
+
+            int size_paquete = list_size(paquete);
+            
+
+            if (size_paquete < 2) {
+                log_error(logger, "[ERROR] Faltan datos en el paquete");
+                list_destroy_and_destroy_elements(paquete, free);
+                break;
+            }
+
             uint32_t pid_devuelto = *(uint32_t*)list_get(paquete, 0);
+            
+
+            char* texto_leido_raw = (char*)list_get(paquete, 1);
+            if (texto_leido_raw == NULL) {
+                log_error(logger, "[ERROR] El string crudo es NULL");
+                list_destroy_and_destroy_elements(paquete, free);
+                break;
+            }
+
+            char* texto_leido = strdup(texto_leido_raw);
+            
+
             list_destroy_and_destroy_elements(paquete, free);
 
             t_pcb* pcb = buscar_pcb_por_pid(pid_devuelto);
             if (pcb != NULL) {
-                log_info(logger, "## (%u) Escritura en memoria finalizada, pasa a READY", pid_devuelto);
-                mover_a_ready(pcb);
+                io_manager_encolar_bloqueado("STDOUT", pcb, 0, 0, texto_leido);
+            } else {
+                log_error(logger, "[ERROR] PCB no encontrado para el PID %u", pid_devuelto);
             }
+
+            free(texto_leido);
             break;
         }
 
+     case IO_FINALIZADA:
+        case ESCRITURA_OK: {
+          
+            t_list* paquete = recibir_paquete(fd_kernel_memory);
+            
+            if (paquete == NULL || list_is_empty(paquete)) {
+                log_error(logger, "[ERROR CRÍTICO] El paquete vino vacío. Imposible leer PID.");
+                if (paquete) list_destroy_and_destroy_elements(paquete, free);
+                break; 
+            }
+
+            uint32_t pid_devuelto = *(uint32_t*)list_get(paquete, 0);
+            list_destroy_and_destroy_elements(paquete, free);
+
+            
+            
+            t_pcb* pcb = buscar_pcb_por_pid(pid_devuelto);
+            if (pcb != NULL) {
+                log_info(logger, "## (%u) Escritura en memoria finalizada, pasa a READY", pid_devuelto);
+                mover_a_ready(pcb);
+            } else {
+                log_error(logger, "[ERROR] No se pudo despertar al PID %u (No encontrado)", pid_devuelto);
+            }
+            break;
+        }
         case MEMORIA_CORRUPTA: {
             int tam = 0;
             void* buf = recibir_buffer(&tam, fd_kernel_memory);
