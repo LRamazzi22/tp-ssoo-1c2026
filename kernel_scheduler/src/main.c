@@ -91,12 +91,8 @@ void* atender_cliente(void* arg) {
                     }
                     else if (motivo == MOTIVO_FIN_QUANTUM){
                         log_info(logger, "## (%u) Desalojado por fin de quantum", pid);
-                        pcb_en_ejecucion->estado= READY;
-                        pthread_mutex_lock(&mutex_ready);
-                        list_add(cola_ready, pcb_en_ejecucion);
-                        pthread_mutex_unlock(&mutex_ready);
-
-                        sem_post(&sem_ready);
+                        encolar_ready(pcb_en_ejecucion);
+                        
                         sem_post(&sem_cpu_libre);
                         pcb_en_ejecucion = NULL;
                     }

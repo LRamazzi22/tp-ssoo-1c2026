@@ -12,6 +12,7 @@
 
 #include <planificador_largo_plazo.h>
 #include <utils/utils.h>
+#include <utils/protocol.h>
 
 /* Logger y descriptor del socket con Kernel Memory (definidos en main.c) */
 extern t_log* logger;
@@ -55,12 +56,7 @@ void* planificador_new_to_ready(void* _unused){
 		while (!list_is_empty(cola_new)){
 			t_pcb* pcb = list_remove(cola_new, 0);
 			if (pcb){
-				pthread_mutex_lock(&mutex_ready);
-				list_add(cola_ready, pcb);
-				pthread_mutex_unlock(&mutex_ready);
-				/* Actualizar estado (genera el log obligatorio) y avisar al planificador corto */
-				pcb_cambiar_estado(pcb, READY);
-				sem_post(&sem_ready);
+				encolar_ready(pcb);
 			}
 		}
 		pthread_mutex_unlock(&mutex_new);
@@ -74,17 +70,11 @@ void* planificador_new_to_ready(void* _unused){
 
 static void finalizar_proceso(t_pcb* pcb, const char* motivo){
 	if (!pcb) return;
-	/* Cambiar estado a EXIT_PROCESS (genera log obligatorio) y destruir PCB correctamente */
 	pcb_cambiar_estado(pcb, EXIT_PROCESS);
 	log_info(logger, "## (%u) finalizó su ejecución con motivo de %s", pcb->pid, motivo);
 	pcb_destruir(pcb);
 }
 
-/*
- * finalizar_todos_los_procesos
- * - Itera las colas NEW y READY, finaliza cada PCB usando finalizar_proceso.
- * - Se llama cuando se detecta corrupción de memoria (BSOD).
- */
 static void finalizar_todos_los_procesos(){
 	log_error(logger, "BSOD: finalizando todos los procesos por corrupción de memoria");
 
@@ -103,11 +93,6 @@ static void finalizar_todos_los_procesos(){
 	pthread_mutex_unlock(&mutex_ready);
 }
 
-/*
-Hilo encargado de escuchar mensajes desde Kernel Memory.
-Por convención, la recepción del byte 'C' indica corrupción de memoria.
-Al recibirlo se activa `bsod_flag`, se finalizan procesos y se termina el scheduler.
-*/
 void* planificador_kernel_memory_listener(void* _unused){
 	(void)_unused;
 	char codigo;
@@ -117,11 +102,10 @@ void* planificador_kernel_memory_listener(void* _unused){
 	while (!bsod){
 		ssize_t r = recv(fd_kernel_memory, &codigo, 1, 0);
 		if (r <= 0) {
-			/* desconexión o nada por leer: esperar un poco */
 			sleep(1);
 			continue;
 		}
-		/* Convención: 'C' -> corrupción de memoria */
+		/* Convención: 'C' -> corrupción de memoria */ //PREGUNTAR
 		if (codigo == 'C'){
 			pthread_mutex_lock(&mutex_bsod);
 			bsod_flag = true;
@@ -138,7 +122,6 @@ void* planificador_kernel_memory_listener(void* _unused){
 }
 
 void crear_proceso_nuevo(char* path_instrucciones, uint32_t pid){
-	/* Crear PCB usando la función utilitaria para inicializar todos los campos */
 	t_pcb* nuevo_pcb = pcb_crear(pid, 0);
 	if (!nuevo_pcb) return;
 
@@ -147,4 +130,31 @@ void crear_proceso_nuevo(char* path_instrucciones, uint32_t pid){
 	pthread_mutex_lock(&mutex_new);
 	list_add(cola_new, nuevo_pcb);
 	pthread_mutex_unlock(&mutex_new);
+}
+
+void encolar_ready(t_pcb* pcb) {
+	if (pcb == NULL) return;
+
+	pthread_mutex_lock(&mutex_ready);
+	list_add(cola_ready, pcb);
+	pthread_mutex_unlock(&mutex_ready);
+
+	pcb_cambiar_estado(pcb, READY);
+	sem_post(&sem_ready);
+
+	extern t_pcb* pcb_en_ejecucion;
+	extern int cpu_socket_global;
+	extern char algoritmo[];
+
+	if (strcmp(algoritmo, "CMN") == 0) {
+		if (pcb_en_ejecucion != NULL && pcb->prioridad_actual > pcb_en_ejecucion->prioridad_actual) {
+			if (cpu_socket_global != -1) {
+				t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
+				agregar_int_a_paquete(paquete_interrupcion, pcb_en_ejecucion->pid);
+				enviar_paquete(paquete_interrupcion, cpu_socket_global);
+				eliminar_paquete(paquete_interrupcion);
+				log_info(logger, "Interrupción de desalojo enviada al PID %u por llegada de PID %u con mayor prioridad", pcb_en_ejecucion->pid, pcb->pid);
+			}
+		}
+	}
 }

@@ -51,8 +51,19 @@ void* hilo_cronometro_quantum(void* args) {
 }
 
 t_pcb* algoritmo_colas_multinivel(){
-    t_pcb* pcb_mas_prioritario = NULL;
-    return pcb_mas_prioritario;
+    if (list_is_empty(cola_ready)) return NULL;
+
+    int best_idx = 0;
+    t_pcb* best = list_get(cola_ready, 0);
+    for (int i = 1; i < list_size(cola_ready); i++) {
+        t_pcb* cand = list_get(cola_ready, i);
+        if (cand != NULL && cand->prioridad_actual > best->prioridad_actual) {
+            best = cand;
+            best_idx = i;
+        }
+    }
+    // Remover y devolver el PCB más prioritario
+    return list_remove(cola_ready, best_idx);
 }
 
 t_pcb* algoritmo_fifo(){

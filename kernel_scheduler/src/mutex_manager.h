@@ -8,7 +8,7 @@
 
 typedef struct {
     char* nombre;
-    uint32_t procesoEnMutex; // PID del proceso que tiene el mutex
+    t_pcb* propietario;
     t_list* procesosEnEspera;
     pthread_mutex_t lock;
 } t_mutex;
