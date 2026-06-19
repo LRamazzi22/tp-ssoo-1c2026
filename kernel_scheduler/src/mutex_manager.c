@@ -18,7 +18,7 @@ static pthread_mutex_t lista_mutex_lock = PTHREAD_MUTEX_INITIALIZER; // Protege 
 
 static uint32_t prioridad_herencia(t_pcb* pcb);
 static void aplicar_prioridad(t_pcb* pcb, uint32_t nueva);
-static void propagar_prioridad_arriba(t_pcb* pcb);
+static void heredar_prioridad(t_pcb* pcb);
 
 static int buscar_mutex_en_lista(const char* nombre) {
 	if (lista_mutex != NULL) {
@@ -80,7 +80,7 @@ void mutex_lock(const char* nombre, t_pcb* requester) {
 		t_pcb* prop = mutex->propietario;
 		if (prop != NULL && requester->prioridad_actual > prop->prioridad_actual) {
 			aplicar_prioridad(prop, requester->prioridad_actual);
-			propagar_prioridad_arriba(prop);
+			heredar_prioridad(prop);
 		}
 
 		list_add(mutex->procesosEnEspera, requester);
@@ -110,7 +110,6 @@ void mutex_unlock(const char* nombre, t_pcb* requester) {
 		return;
 	}
 
-	// Eliminamos el mutex de la lista de mutexes tomados por el proceso requester
 	if (requester->mutexes_tomados != NULL) {
 		for (int i = 0; i < list_size(requester->mutexes_tomados); i++) {
 			char* s = list_get(requester->mutexes_tomados, i);
@@ -124,7 +123,7 @@ void mutex_unlock(const char* nombre, t_pcb* requester) {
 		log_warning(logger, "mutex_unlock: pcb %u no tenia lista mutexes_tomados al liberar %s", requester->pid, nombre);
 	}
 
-	t_pcb* ant_prop = requester; // Guardamos el propietario antiguo para recalcular su prioridad
+	t_pcb* ant_prop = requester; // Guardamos el anterior propietario para recalcular su prioridad
 
 	if (mutex->procesosEnEspera != NULL && !list_is_empty(mutex->procesosEnEspera)) {
 		t_pcb* siguiente = list_remove(mutex->procesosEnEspera, 0); // Sacamos al siguiente proceso de la lista de espera
@@ -182,9 +181,8 @@ void mutex_destroy(const char* nombre) {
 	pthread_mutex_unlock(&lista_mutex_lock);
 }
 
-static void propagar_prioridad_arriba(t_pcb* pcb) {
+static void heredar_prioridad(t_pcb* pcb) {
 	if (pcb == NULL) return;
-	// Recorremos todos los mutex para encontrar si pcb está en alguna cola de espera
 	pthread_mutex_lock(&lista_mutex_lock);
 	if (lista_mutex == NULL) {
 		pthread_mutex_unlock(&lista_mutex_lock);
@@ -207,7 +205,7 @@ static void propagar_prioridad_arriba(t_pcb* pcb) {
 				notificar_cambio_prioridad(prop);
 					pthread_mutex_unlock(&m->lock);
 					pthread_mutex_unlock(&lista_mutex_lock);
-					propagar_prioridad_arriba(prop);
+					heredar_prioridad(prop);
 					pthread_mutex_lock(&lista_mutex_lock);
 					i = -1; // se incrementa a 0 al final del for
 				} else {
