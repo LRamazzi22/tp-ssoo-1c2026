@@ -13,6 +13,7 @@
 
 extern t_log* logger;
 extern int fd_kernel_memory;
+extern pthread_mutex_t mutex_km_write;
 
 t_resultado_syscall syscall_handler_procesar(uint32_t pid,
                                              const char* nombre,
@@ -31,27 +32,51 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 
-    if (strcmp(nombre, "SLEEP") == 0) {
-        int tiempo_ms = parametro1 ? atoi(parametro1) : 0;
-        pcb_cambiar_estado(pcb, BLOCK);
-        io_manager_encolar_bloqueado("SLEEP", pcb, tiempo_ms, NULL);
-        return SYSCALL_RESULTADO_BLOQUEAR;
-    }
-
     if (strcmp(nombre, "STDOUT") == 0) {
-        char texto[128];
-        snprintf(texto, sizeof(texto), "%s %s",
-                 parametro1 ? parametro1 : "",
-                 parametro2 ? parametro2 : "");
+        uint32_t dir_fisica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
+        uint32_t tamanio = parametro2 ? (uint32_t)atoi(parametro2) : 0;
+
+        // 1. Pedir los bytes reales a Kernel Memory
+        pthread_mutex_lock(&mutex_km_write);
+        t_paquete* pkt = crear_paquete(LEER_MEMORIA);
+        agregar_a_paquete(pkt, &pid, sizeof(uint32_t));
+        agregar_a_paquete(pkt, &dir_fisica, sizeof(uint32_t));
+        agregar_a_paquete(pkt, &tamanio, sizeof(uint32_t));
+        enviar_paquete(pkt, fd_kernel_memory);
+        eliminar_paquete(pkt);
+
+        // 2. Esperar respuesta de KM (El pasamanos)
+        int cod_op = recibir_operacion(fd_kernel_memory);
+        char* texto_leido = NULL;
+        if (cod_op == LEER_MEMORIA || cod_op == IO_FINALIZADA) { // Depende del enum que devuelva tu KM
+            t_list* paquete_km = recibir_paquete(fd_kernel_memory);
+            texto_leido = strdup((char*)list_get(paquete_km, 0));
+            list_destroy_and_destroy_elements(paquete_km, free);
+        }
+        pthread_mutex_unlock(&mutex_km_write);
+
+        // 3. Mandar el texto real a la consola IO
         pcb_cambiar_estado(pcb, BLOCK);
-        io_manager_encolar_bloqueado("STDOUT", pcb, 0, texto);
+        io_manager_encolar_bloqueado("STDOUT", pcb, 0, 0, texto_leido);
+        free(texto_leido);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
 
     if (strcmp(nombre, "STDIN") == 0) {
-        int tamanio = parametro2 ? atoi(parametro2) : 0;
+        uint32_t dir_fisica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
+        uint32_t tamanio = parametro2 ? (uint32_t)atoi(parametro2) : 0;
+        
         pcb_cambiar_estado(pcb, BLOCK);
-        io_manager_encolar_bloqueado("STDIN", pcb, tamanio, NULL);
+        // Le pasamos la dir_fisica a la función para que se la guarde
+        io_manager_encolar_bloqueado("STDIN", pcb, tamanio, dir_fisica, NULL);
+        return SYSCALL_RESULTADO_BLOQUEAR;
+    }
+    
+    if (strcmp(nombre, "SLEEP") == 0) {
+        int tiempo_ms = parametro1 ? atoi(parametro1) : 0;
+        pcb_cambiar_estado(pcb, BLOCK);
+        // Completamos los parámetros faltantes con 0
+        io_manager_encolar_bloqueado("SLEEP", pcb, tiempo_ms, 0, NULL);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
 

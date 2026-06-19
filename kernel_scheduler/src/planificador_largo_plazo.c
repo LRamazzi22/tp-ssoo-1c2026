@@ -9,6 +9,7 @@
 #include <commons/log.h>
 
 #include <planificador_largo_plazo.h>
+
 #include <gestor_procesos.h>
 #include <utils/utils.h>
 
@@ -33,7 +34,15 @@ extern int cpu_socket_global;
 extern pthread_mutex_t mutex_cpu_socket;
 extern t_pcb* pcb_en_ejecucion;
 extern pthread_mutex_t mutex_pcb_ejecucion;
+extern pthread_mutex_t mutex_ready;
 
+static void mover_a_ready(t_pcb* pcb) {
+    pcb_cambiar_estado(pcb, READY);
+    pthread_mutex_lock(&mutex_ready);
+    list_add(cola_ready, pcb);
+    pthread_mutex_unlock(&mutex_ready);
+    pthread_cond_broadcast(&cond_ready);
+}
 static void registrar_proceso_en_kernel_memory(uint32_t pid, const char* path) {
     pthread_mutex_lock(&mutex_km_write);
     t_paquete* paquete = crear_paquete(REGISTRAR_PROCESO);
@@ -129,6 +138,20 @@ void* planificador_kernel_memory_listener(void* _unused) {
             int bytes = buf ? *(int*)((char*)buf + sizeof(int)) : 0;
             free(buf);
             log_info(logger, "## Nueva Memory Stick conectada (%d bytes disponibles)", bytes);
+            break;
+        }
+
+        //deberia ir escritura_ok pero voy a probar con IO_FINALIZADA
+        case IO_FINALIZADA: {
+            t_list* paquete = recibir_paquete(fd_kernel_memory);
+            uint32_t pid_devuelto = *(uint32_t*)list_get(paquete, 0);
+            list_destroy_and_destroy_elements(paquete, free);
+
+            t_pcb* pcb = buscar_pcb_por_pid(pid_devuelto);
+            if (pcb != NULL) {
+                log_info(logger, "## (%u) Escritura en memoria finalizada, pasa a READY", pid_devuelto);
+                mover_a_ready(pcb);
+            }
             break;
         }
 

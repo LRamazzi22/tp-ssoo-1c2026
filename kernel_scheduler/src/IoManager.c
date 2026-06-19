@@ -16,11 +16,15 @@ extern t_log* logger;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
 extern pthread_cond_t cond_ready;
+extern pthread_mutex_t mutex_km_write;
+extern int fd_kernel_memory;
 
 typedef struct {
     int socket_fd;
     bool ocupada;
     uint32_t pid_asignado;
+    uint32_t dir_fisica; 
+    uint32_t tamanio;
 } t_interfaz_io;
 
 typedef struct {
@@ -33,6 +37,7 @@ typedef struct {
 typedef struct {
     t_pcb* pcb;
     int parametro_entero;
+    uint32_t dir_fisica;
     char* parametro_texto;
 } t_pedido_io;
 
@@ -97,6 +102,8 @@ static t_interfaz_io* buscar_interfaz_por_socket(t_grupo_io* grupo, int socket_f
 static void enviar_pedido_a_io(t_grupo_io* grupo, t_interfaz_io* iface, t_pedido_io* pedido) {
     iface->ocupada = true;
     iface->pid_asignado = pedido->pcb->pid;
+    iface->dir_fisica = pedido->dir_fisica;       
+    iface->tamanio = pedido->parametro_entero;
 
     t_paquete* paquete = crear_paquete(OPERACION_IO);
     agregar_int_a_paquete(paquete, (int)pedido->pcb->pid);
@@ -121,12 +128,13 @@ static void mover_a_ready(t_pcb* pcb) {
     pthread_cond_broadcast(&cond_ready);
 }
 
-void io_manager_encolar_bloqueado(char* tipo, t_pcb* pcb, int parametro_extra, char* parametro_str) {
+void io_manager_encolar_bloqueado(char* tipo, t_pcb* pcb, int parametro_extra,uint32_t dir_fisica, char* parametro_str) {
     t_grupo_io* grupo = buscar_o_crear_grupo(tipo);
 
     t_pedido_io* pedido = malloc(sizeof(t_pedido_io));
     pedido->pcb = pcb;
     pedido->parametro_entero = parametro_extra;
+    pedido->dir_fisica = dir_fisica;
     pedido->parametro_texto = parametro_str ? strdup(parametro_str) : NULL;
 
     pthread_mutex_lock(&grupo->mutex);
@@ -217,33 +225,56 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
         }
 
         uint32_t pid_finalizado = 0;
+        uint32_t dir_fisica_guardada = 0;
+        uint32_t tamanio_guardado = 0;
         char* texto_leido = NULL;
 
         pthread_mutex_lock(&grupo->mutex);
         t_interfaz_io* iface = buscar_interfaz_por_socket(grupo, socket_fd);
         if (iface != NULL) {
             pid_finalizado = iface->pid_asignado;
+            dir_fisica_guardada = iface->dir_fisica; // Rescatamos los datos
+            tamanio_guardado = iface->tamanio;       // Rescatamos los datos
             iface->ocupada = false;
             iface->pid_asignado = 0;
         }
         pthread_mutex_unlock(&grupo->mutex);
 
-        // Si era STDIN, además del IO_FINALIZADA viene el texto leído
+        // Si era STDIN, leemos el paquete Y SE LO MANDAMOS A KM
         if (strcmp(tipo, "STDIN") == 0) {
             t_list* paquete = recibir_paquete(socket_fd);
             if (paquete != NULL && list_size(paquete) > 0) {
                 texto_leido = strdup((char*)list_get(paquete, 0));
                 list_destroy_and_destroy_elements(paquete, free);
+
+                // Mandamos a escribir a la memoria
+                pthread_mutex_lock(&mutex_km_write); 
+                t_paquete* pkt = crear_paquete(ESCRIBIR_MEMORIA);
+                agregar_a_paquete(pkt, &pid_finalizado, sizeof(uint32_t));
+                agregar_a_paquete(pkt, &dir_fisica_guardada, sizeof(uint32_t));
+                agregar_a_paquete(pkt, &tamanio_guardado, sizeof(uint32_t));
+                agregar_a_paquete(pkt, texto_leido, strlen(texto_leido) + 1);
+                enviar_paquete(pkt, fd_kernel_memory);
+                eliminar_paquete(pkt);
+                pthread_mutex_unlock(&mutex_km_write);
+                
+                //LAS TRES LINEAS DE ABAJO NO DEBERIAN IR (LUCAS)
+                usleep(500000);
+
+                t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
+                mover_a_ready(pcb);
+                // ¡IMPORTANTE! Acá el hilo de IO termina. 
+                // NO movemos a READY. Dejamos que el listener lo haga después.
+            }
+        } else {
+            // SÓLO STDOUT y SLEEP pasan a READY inmediatamente acá
+            t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
+            if (pcb != NULL) {
+                log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
+                mover_a_ready(pcb);
             }
         }
-
-        log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
-
-        t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
-        if (pcb != NULL) {
-            mover_a_ready(pcb);
-        }
-
+        
         free(texto_leido);
 
         // Si hay otro pedido esperando este tipo, lo arrancamos

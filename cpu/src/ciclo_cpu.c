@@ -166,20 +166,83 @@ int ejecutar_instruccion(int codigo_instruccion) {
             break;
         }
 
-        case STDOUT: {
-            if (instruccion_separada[1] == NULL || instruccion_separada[2] == NULL) { resultado = -1; break; }
+       case STDOUT: {
+            if (instruccion_separada[1] == NULL || instruccion_separada[2] == NULL) { 
+                resultado = -1; 
+                break; 
+            }
+            
+            const char* reg_dir = instruccion_separada[1];
+            const char* reg_tam = instruccion_separada[2];
+
+            uint32_t dir_logica = 0;
+            uint32_t tamanio = 0;
+
+            // 1. Extraemos los números reales de los registros
+            if (!leer_registro_uint32(reg_dir, &dir_logica) || !leer_registro_uint32(reg_tam, &tamanio)) {
+                log_error(logger, "STDOUT: Registros inválidos [%s] o [%s]", reg_dir, reg_tam);
+                resultado = -1; 
+                break;
+            }
+
+            // 2. Traducimos con la MMU (¡Atajamos el Segmentation Fault!)
+            uint32_t dir_fisica = 0;
+            if (mmu_traducir(dir_logica, tamanio, &dir_fisica) != 0) {
+                devolver_proceso_al_ks((int)SEG_FAULT, NULL, NULL, NULL);
+                resultado = RESULTADO_SYSCALL; 
+                break;
+            }
+
+            // 3. Convertimos los números resultantes a string para tu función de red
+            char arg1_fisica[32];
+            char arg2_tamanio[32];
+            snprintf(arg1_fisica, sizeof(arg1_fisica), "%u", dir_fisica);
+            snprintf(arg2_tamanio, sizeof(arg2_tamanio), "%u", tamanio);
+
             log_info(logger, "## PID: %u - Ejecutando: STDOUT - %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
+
             los_registros_de_la_cpu->PC += 1;
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", instruccion_separada[1], instruccion_separada[2]);
+            
+            // 4. Mandamos los strings de los números al Kernel Scheduler
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", arg1_fisica, arg2_tamanio);
             resultado = RESULTADO_SYSCALL;
             break;
         }
 
         case STDIN: {
-            if (instruccion_separada[1] == NULL || instruccion_separada[2] == NULL) { resultado = -1; break; }
+            if (instruccion_separada[1] == NULL || instruccion_separada[2] == NULL) { 
+                resultado = -1; 
+                break; 
+            }
+            
+            const char* reg_dir = instruccion_separada[1];
+            const char* reg_tam = instruccion_separada[2];
+
+            uint32_t dir_logica = 0;
+            uint32_t tamanio = 0;
+
+            if (!leer_registro_uint32(reg_dir, &dir_logica) || !leer_registro_uint32(reg_tam, &tamanio)) {
+                log_error(logger, "STDIN: Registros inválidos [%s] o [%s]", reg_dir, reg_tam);
+                resultado = -1; 
+                break;
+            }
+
+            uint32_t dir_fisica = 0;
+            if (mmu_traducir(dir_logica, tamanio, &dir_fisica) != 0) {
+                devolver_proceso_al_ks((int)SEG_FAULT, NULL, NULL, NULL);
+                resultado = RESULTADO_SYSCALL; 
+                break;
+            }
+
+            char arg1_fisica[32];
+            char arg2_tamanio[32];
+            snprintf(arg1_fisica, sizeof(arg1_fisica), "%u", dir_fisica);
+            snprintf(arg2_tamanio, sizeof(arg2_tamanio), "%u", tamanio);
+
             log_info(logger, "## PID: %u - Ejecutando: STDIN - %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
+
             los_registros_de_la_cpu->PC += 1;
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", instruccion_separada[1], instruccion_separada[2]);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", arg1_fisica, arg2_tamanio);
             resultado = RESULTADO_SYSCALL;
             break;
         }

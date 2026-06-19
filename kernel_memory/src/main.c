@@ -258,7 +258,7 @@ static int cmp_seg_base(void* a, void* b) {
    deadlock con las funciones de I/O que los toman. */
 static void compactar(void) {
     int delay_ms = config_get_int_value(config_global, "COMPACTION_DELAY");
-    if (delay_ms > 0) usleep((useconds_t)delay_ms * 1000);
+    if (delay_ms > 0) usleep(delay_ms * 1000);
 
     /* Recopilar todos los segmentos */
     t_list* refs = list_create();
@@ -471,10 +471,13 @@ void atender_cpu(int client_fd) {
             escribir_en_stick(dir_fisica, tamanio, datos);
             free(buf);
 
-            t_paquete* resp = crear_paquete(ESCRIBIR_MEMORIA);
-            agregar_int_a_paquete(resp, 0);
+            pthread_mutex_lock(&mutex_ks_write);
+            // Usá un enum nuevo que tengas en tu protocolo, ej: ESCRITURA_OK
+            t_paquete* resp = crear_paquete(IO_FINALIZADA); 
+            agregar_a_paquete(resp, &pid, sizeof(uint32_t)); // ¡Clave devolver el PID!
             enviar_paquete(resp, client_fd);
             eliminar_paquete(resp);
+            pthread_mutex_unlock(&mutex_ks_write);
             break;
         }
 
@@ -680,6 +683,76 @@ static void atender_ks(int client_fd) {
                 log_info(logger, "## PID: %u - Proceso finalizado en KM", pid);
             }
             pthread_mutex_unlock(&mutex_lista_procesos);
+            break;
+        }
+        case ESCRIBIR_MEMORIA: {
+            int tam = 0;
+            void* buf = recibir_buffer(&tam, client_fd);
+            if (!buf) break; // ¡Crucial! Esto limpia el socket
+            
+            int desp = 0;
+            
+            int t0; memcpy(&t0, buf+desp, sizeof(int)); desp += sizeof(int);
+            uint32_t pid; memcpy(&pid, buf+desp, t0); desp += t0;
+            
+            int t1; memcpy(&t1, buf+desp, sizeof(int)); desp += sizeof(int);
+            uint32_t dir_fisica; memcpy(&dir_fisica, buf+desp, t1); desp += t1;
+            
+            int t2; memcpy(&t2, buf+desp, sizeof(int)); desp += sizeof(int);
+            uint32_t tamanio; memcpy(&tamanio, buf+desp, t2); desp += t2;
+            
+            int t3; memcpy(&t3, buf+desp, sizeof(int)); desp += sizeof(int);
+            void* datos = buf + desp;
+
+            log_info(logger, "## PID: %u - Escribir Memoria (desde KS) - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
+            
+            // Escribimos físicamente en el Memory Stick
+            escribir_en_stick(dir_fisica, tamanio, datos);
+            free(buf);
+
+            // Le respondemos al KS para destrabar el IoManager
+            pthread_mutex_lock(&mutex_ks_write);
+            t_paquete* resp = crear_paquete(IO_FINALIZADA);
+            enviar_paquete(resp, client_fd);
+            eliminar_paquete(resp);
+            pthread_mutex_unlock(&mutex_ks_write);
+            break;
+        }
+
+        case LEER_MEMORIA: {
+            int tam = 0;
+            void* buf = recibir_buffer(&tam, client_fd);
+            if (!buf) break; // ¡Crucial! Esto limpia el socket
+            
+            int desp = 0;
+            
+            int t0; memcpy(&t0, buf+desp, sizeof(int)); desp += sizeof(int);
+            uint32_t pid; memcpy(&pid, buf+desp, t0); desp += t0;
+            
+            int t1; memcpy(&t1, buf+desp, sizeof(int)); desp += sizeof(int);
+            uint32_t dir_fisica; memcpy(&dir_fisica, buf+desp, t1); desp += t1;
+            
+            int t2; memcpy(&t2, buf+desp, sizeof(int)); desp += sizeof(int);
+            uint32_t tamanio; memcpy(&tamanio, buf+desp, t2);
+            free(buf);
+
+            log_info(logger, "## PID: %u - Leer Memoria (desde KS) - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
+
+            void* datos = malloc(tamanio);
+            memset(datos, 0, tamanio);
+            
+            // Leemos del Memory Stick
+            leer_de_stick(dir_fisica, tamanio, datos);
+
+            // Le devolvemos el texto leído al KS
+            pthread_mutex_lock(&mutex_ks_write);
+            t_paquete* resp = crear_paquete(IO_FINALIZADA);
+            agregar_a_paquete(resp, datos, tamanio);
+            enviar_paquete(resp, client_fd);
+            eliminar_paquete(resp);
+            pthread_mutex_unlock(&mutex_ks_write);
+            
+            free(datos);
             break;
         }
 
