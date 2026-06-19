@@ -7,6 +7,7 @@
 #include <commons/collections/list.h>
 #include <commons/log.h>
 #include <utils/utils.h>
+#include <utils/protocol.h>
 
 extern t_log* logger;
 extern t_list* cola_ready;
@@ -16,6 +17,7 @@ extern int cpu_socket_global;
 extern int quantum_global;
 extern t_pcb* pcb_en_ejecucion;
 extern sem_t sem_cpu_libre;
+extern bool desalojo_entre_colas;
 char algoritmo[6];
 
 typedef struct {
@@ -85,6 +87,35 @@ t_pcb* algoritmo_round_robin(){
         pthread_detach(hilo_quantum);
     }
     return pcb;
+}
+
+void notificar_cambio_prioridad(t_pcb* pcb) {
+    if (pcb == NULL || pcb->estado != READY) return;
+    if (strcmp(algoritmo, "CMN") != 0) return; // en FIFO/RR la prioridad no tiene injerencia
+
+    pthread_mutex_lock(&mutex_ready);
+    for (int i = 0; i < list_size(cola_ready); i++) {
+        t_pcb* item = list_get(cola_ready, i);
+        if (item == pcb) {
+            list_remove(cola_ready, i);
+            list_add_in_index(cola_ready, 0, pcb);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_ready);
+
+    if (desalojo_entre_colas && pcb_en_ejecucion != NULL
+            && pcb->prioridad_actual > pcb_en_ejecucion->prioridad_actual) {
+        if (cpu_socket_global != -1) {
+            t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
+            agregar_int_a_paquete(paquete_interrupcion, pcb_en_ejecucion->pid);
+            enviar_paquete(paquete_interrupcion, cpu_socket_global);
+            eliminar_paquete(paquete_interrupcion);
+            log_info(logger, "## (%u) Prioridad: %u - Desalojado por cola más prioritaria por el proceso %u con prioridad %u",
+                pcb_en_ejecucion->pid, pcb_en_ejecucion->prioridad_actual,
+                pcb->pid, pcb->prioridad_actual);
+        }
+    }
 }
 
 void* hilo_planificador_corto_plazo(void* _unused) {

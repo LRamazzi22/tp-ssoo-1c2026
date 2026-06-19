@@ -13,11 +13,14 @@
 #include <planificador_corto_plazo.h>
 #include <utils/utils.h>
 #include <errno.h>
+#include <stdbool.h>
 
 t_log* logger;
 int fd_kernel_memory;
 int cpu_socket_global = -1;
 int quantum_global = 0;
+bool desalojo_entre_colas = false;
+int colas_cmn = 1;
 t_pcb* pcb_en_ejecucion = NULL;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
@@ -81,7 +84,6 @@ void* atender_cliente(void* arg) {
                     free(buffer);
 
                     log_info(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
-
                     // Por ahora: si es EXIT_PROC, logueamos fin del proceso
                     if (motivo == EXIT) {
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
@@ -116,7 +118,6 @@ void* atender_cliente(void* arg) {
             break;
         }
     
-
     liberar_conexion(client_fd);
     return NULL;
 }
@@ -141,6 +142,15 @@ int main(int argc, char* argv[]) {
     char* puerto_km = config_get_string_value(config, "PUERTO_KERNEL_MEMORY");
     char* algoritmo_planificador = config_get_string_value(config, "PLANIFICATION_ALGORITHM");
     quantum_global = config_get_int_value(config, "RR_QUANTUM");
+
+    char* queues_alg_raw = config_get_string_value(config, "QUEUES_ALGORITHMS");
+    if (queues_alg_raw != NULL) {
+        colas_cmn = 1;
+        for (const char* p = queues_alg_raw; *p; p++)
+            if (*p == ',') colas_cmn++;
+    }
+    char* preemption_str = config_get_string_value(config, "QUEUE_PREEMPTION");
+    desalojo_entre_colas = (preemption_str != NULL && strcmp(preemption_str, "TRUE") == 0);
 
     fd_kernel_memory = crear_conexion(logger, ip_km, puerto_km);
     if (fd_kernel_memory == -1) {
@@ -169,7 +179,6 @@ int main(int argc, char* argv[]) {
     crear_proceso_nuevo(argv[2],11);
     crear_proceso_nuevo(argv[2],12);
 
-
     // Avisar a KM qué archivo ejecuta el PID 0
     char* path_proceso = argv[2];   // el segundo argumento del KS
     t_paquete* paquete_proceso = crear_paquete(REGISTRAR_PROCESO);
@@ -193,7 +202,6 @@ int main(int argc, char* argv[]) {
 
     log_info(logger, "Kernel Scheduler listo - Escuchando en puerto %s", puerto);
 
-    // Loop de aceptación de conexiones (multihilo)
     while (1) {
         int client_fd = esperar_cliente(logger, server_fd);
         if (client_fd == -1) continue;

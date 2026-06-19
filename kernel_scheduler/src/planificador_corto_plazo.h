@@ -11,5 +11,6 @@ void* hilo_planificador_corto_plazo(void* _unused);
 t_pcb* algoritmo_fifo();
 t_pcb* algoritmo_round_robin();
 t_pcb* algoritmo_colas_multinivel();
+void notificar_cambio_prioridad(t_pcb* pcb);
 
 #endif
