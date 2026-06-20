@@ -6,6 +6,7 @@
 #include <commons/log.h>
 #include <utils/utils.h>
 
+#include <gestor_procesos.h>
 #include <mutex_manager.h>
 #include <IoManager.h>
 #include <planificador_largo_plazo.h>
