@@ -1,17 +1,21 @@
-#ifndef MUTEX_MANAGER_H_
-#define MUTEX_MANAGER_H_
+#ifndef MUTEX_MANAGER_H
+#define MUTEX_MANAGER_H
 
-#include <stdbool.h>
 #include <stdint.h>
+#include <pthread.h>
+#include <commons/collections/list.h>
 #include <utils/utils.h>
 
-void mutex_manager_inicializar(void);
+typedef struct {
+    char* nombre;
+    t_pcb* propietario;
+    t_list* procesosEnEspera;
+    pthread_mutex_t lock;
+} t_mutex;
 
-void mutex_manager_crear(uint32_t pid, const char* nombre);
-bool mutex_manager_lock(t_pcb* pcb, const char* nombre);
-bool mutex_manager_unlock(uint32_t pid, const char* nombre);
-
-void mutex_manager_liberar_de_proceso(t_pcb* pcb);
-void mutex_manager_quitar_de_colas_de_espera(t_pcb* pcb);
+void mutex_create(const char* nombre);
+void mutex_lock(const char* nombre, t_pcb* requester);
+void mutex_unlock(const char* nombre, t_pcb* requester);
+void mutex_destroy(const char* nombre);
 
 #endif

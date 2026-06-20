@@ -113,6 +113,7 @@ typedef struct {
     uint32_t pid;
     psw estado;
     uint32_t prioridad;                // Para CMN
+    uint32_t prioridad_actual;         // Para Herencia de Prioridades      
     t_registros_cpu registros;         // Contexto
     uint32_t quantum_restante;         // Para RR
     uint32_t tiempo_bloqueado;         // Para SUSPENSION_TIMEOUT
@@ -144,6 +145,7 @@ t_pcb* pcb_crear(uint32_t pid, uint32_t prioridad);
 void pcb_destruir(t_pcb* pcb);
 void pcb_cambiar_estado(t_pcb* pcb, psw nuevo_estado);
 const char* pcb_nombre_estado(psw estado);
+void pcb_cambiar_prioridad(t_pcb* pcb, uint32_t nueva_prioridad);
 
 void saludar(char* quien);
 t_config* iniciar_config(char* ruta);

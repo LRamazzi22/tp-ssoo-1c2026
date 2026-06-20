@@ -6,7 +6,6 @@
 #include <commons/log.h>
 #include <utils/utils.h>
 
-#include <gestor_procesos.h>
 #include <mutex_manager.h>
 #include <IoManager.h>
 #include <planificador_largo_plazo.h>
@@ -81,21 +80,20 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
     }
 
     if (strcmp(nombre, "MUTEX_CREATE") == 0) {
-        mutex_manager_crear(pid, parametro1 ? parametro1 : "MUTEX_SIN_NOMBRE");
+        mutex_create(parametro1 ? parametro1 : "MUTEX_SIN_NOMBRE");
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 
     if (strcmp(nombre, "MUTEX_LOCK") == 0) {
-        bool obtenido = mutex_manager_lock(pcb, parametro1 ? parametro1 : "");
-        if (!obtenido) {
-            pcb_cambiar_estado(pcb, BLOCK);
+        mutex_lock(parametro1 ? parametro1 : "", pcb);
+        // Si el proceso quedó bloqueado (mutex ocupado), mutex_lock ya cambió su estado
+        if (pcb->estado == BLOCK)
             return SYSCALL_RESULTADO_BLOQUEAR;
-        }
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 
     if (strcmp(nombre, "MUTEX_UNLOCK") == 0) {
-        mutex_manager_unlock(pid, parametro1 ? parametro1 : "");
+        mutex_unlock(parametro1 ? parametro1 : "", pcb);
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 

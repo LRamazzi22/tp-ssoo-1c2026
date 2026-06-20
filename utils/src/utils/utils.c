@@ -11,6 +11,7 @@ t_pcb* pcb_crear(uint32_t pid, uint32_t prioridad) {
 
     pcb->pid = pid;
     pcb->prioridad = prioridad;
+	pcb->prioridad_actual = prioridad;
     pcb->estado = NEW;
     memset(&pcb->registros, 0, sizeof(t_registros_cpu));
     pcb->quantum_restante = 0xFFFFFFFF;
@@ -51,6 +52,20 @@ void pcb_cambiar_estado(t_pcb* pcb, psw nuevo_estado) {
     if (nuevo_estado == BLOCK) {
         pcb->tiempo_entrada_block = time(NULL);
     }
+}
+
+void pcb_cambiar_prioridad(t_pcb* pcb, uint32_t nueva_prioridad) {
+	if (pcb == NULL)
+	return;
+
+	uint32_t prioridad_anterior = pcb->prioridad_actual;
+	if (prioridad_anterior != nueva_prioridad){
+		pcb->prioridad_actual = nueva_prioridad;	
+
+		if (logger != NULL) {
+			log_info(logger, "## %u Cambio de prioridad: %u - %u", pcb->pid, prioridad_anterior, nueva_prioridad);
+		}
+	};
 }
 
 static const char* NOMBRES_ESTADO[] = {
