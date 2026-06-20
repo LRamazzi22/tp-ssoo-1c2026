@@ -249,24 +249,30 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
                 texto_leido = strdup((char*)list_get(paquete, 0));
                 list_destroy_and_destroy_elements(paquete, free);
 
-                // Mandamos a escribir a la memoria
-                pthread_mutex_lock(&mutex_km_write); 
+                // Mandamos a escribir a la memoria y esperamos confirmación
+                pthread_mutex_lock(&mutex_km_write);
                 t_paquete* pkt = crear_paquete(ESCRIBIR_MEMORIA);
                 agregar_a_paquete(pkt, &pid_finalizado, sizeof(uint32_t));
                 agregar_a_paquete(pkt, &dir_fisica_guardada, sizeof(uint32_t));
                 agregar_a_paquete(pkt, &tamanio_guardado, sizeof(uint32_t));
-                agregar_a_paquete(pkt, texto_leido, strlen(texto_leido) + 1);
+                agregar_a_paquete(pkt, texto_leido, tamanio_guardado);
                 enviar_paquete(pkt, fd_kernel_memory);
                 eliminar_paquete(pkt);
+
+                // Esperar confirmación de KM
+                int cod_resp = recibir_operacion(fd_kernel_memory);
+                if (cod_resp == IO_FINALIZADA) {
+                    int tam_resp = 0;
+                    void* buf_resp = recibir_buffer(&tam_resp, fd_kernel_memory);
+                    free(buf_resp);
+                }
                 pthread_mutex_unlock(&mutex_km_write);
-                
-                //LAS TRES LINEAS DE ABAJO NO DEBERIAN IR (LUCAS)
-                usleep(500000);
 
                 t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
-                mover_a_ready(pcb);
-                // ¡IMPORTANTE! Acá el hilo de IO termina. 
-                // NO movemos a READY. Dejamos que el listener lo haga después.
+                if (pcb != NULL) {
+                    log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
+                    mover_a_ready(pcb);
+                }
             }
         } else {
             // SÓLO STDOUT y SLEEP pasan a READY inmediatamente acá

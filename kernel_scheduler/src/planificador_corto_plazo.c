@@ -18,14 +18,39 @@ extern int quantum_global;
 extern t_pcb* pcb_en_ejecucion;
 extern sem_t sem_cpu_libre;
 extern bool desalojo_entre_colas;
+extern int colas_cmn;
 char algoritmo[6];
+
+t_algoritmo_cola algoritmos_por_cola[MAX_COLAS_CMN];
 
 typedef struct {
     uint32_t pid;
     int socket_cpu;
 } t_args_quantum;
 
-void iniciar_planificacion_corto_plazo(char* algoritmo_elegido){
+void parsear_queues_algorithms(const char* raw) {
+    if (raw == NULL) return;
+
+    char* copia = strdup(raw);
+    char* inicio = copia;
+    if (*inicio == '[') inicio++;
+    char* fin = inicio + strlen(inicio) - 1;
+    if (*fin == ']') *fin = '\0';
+
+    char** tokens = string_split(inicio, ",");
+    for (int i = 0; tokens[i] != NULL && i < MAX_COLAS_CMN; i++) {
+        if (strstr(tokens[i], "RR") != NULL)
+            algoritmos_por_cola[i] = ALG_RR;
+        else
+            algoritmos_por_cola[i] = ALG_FIFO;
+    }
+
+    for (int i = 0; tokens[i] != NULL; i++) free(tokens[i]);
+    free(tokens);
+    free(copia);
+}
+
+void iniciar_planificacion_corto_plazo(char* algoritmo_elegido) {
     strcpy(algoritmo, algoritmo_elegido);
     pthread_t hilo_pcp;
     pthread_create(&hilo_pcp, NULL, hilo_planificador_corto_plazo, NULL);
@@ -38,10 +63,8 @@ void* hilo_cronometro_quantum(void* args) {
     int socket_cpu = argumentos->socket_cpu;
     free(argumentos);
 
-    // usleep espera microsegundos, así que multiplicamos el quantum (ms) por 1000
     usleep(quantum_global * 1000);
 
-    // Si sigue ejecutando, le mandamos el hachazo:
     t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
     agregar_int_a_paquete(paquete_interrupcion, pid_a_interrumpir);
     enviar_paquete(paquete_interrupcion, socket_cpu);
@@ -52,62 +75,65 @@ void* hilo_cronometro_quantum(void* args) {
     return NULL;
 }
 
-t_pcb* algoritmo_colas_multinivel(){
+static void lanzar_quantum(uint32_t pid) {
+    t_args_quantum* args = malloc(sizeof(t_args_quantum));
+    args->pid = pid;
+    args->socket_cpu = cpu_socket_global;
+
+    pthread_t hilo_quantum;
+    pthread_create(&hilo_quantum, NULL, hilo_cronometro_quantum, args);
+    pthread_detach(hilo_quantum);
+}
+
+/* CMN: recorre las colas de prioridad 0 (mas prioritaria) a N-1
+   y saca el primer proceso de la primera cola no vacia.
+   Aplica FIFO o RR segun QUEUES_ALGORITHMS. */
+t_pcb* algoritmo_colas_multinivel() {
     if (list_is_empty(cola_ready)) return NULL;
 
-    int best_idx = 0;
-    t_pcb* best = list_get(cola_ready, 0);
-    for (int i = 1; i < list_size(cola_ready); i++) {
-        t_pcb* cand = list_get(cola_ready, i);
-        if (cand != NULL && cand->prioridad_actual > best->prioridad_actual) {
-            best = cand;
-            best_idx = i;
+    for (uint32_t prio = 0; prio < (uint32_t)colas_cmn; prio++) {
+        // Buscar el primer proceso con esta prioridad (FIFO dentro de la cola)
+        for (int i = 0; i < list_size(cola_ready); i++) {
+            t_pcb* cand = list_get(cola_ready, i);
+            if (cand != NULL && cand->prioridad_actual == prio) {
+                list_remove(cola_ready, i);
+
+                if (algoritmos_por_cola[prio] == ALG_RR) {
+                    lanzar_quantum(cand->pid);
+                }
+
+                return cand;
+            }
         }
     }
 
-    return list_remove(cola_ready, best_idx);
+    // Si ningun proceso tiene prioridad valida (0..colas_cmn-1), tomamos el primero
+    return list_remove(cola_ready, 0);
 }
 
-t_pcb* algoritmo_fifo(){
+t_pcb* algoritmo_fifo() {
     if (list_is_empty(cola_ready)) {
         return NULL;
     }
     return list_remove(cola_ready, 0);
 }
 
-t_pcb* algoritmo_round_robin(){
+t_pcb* algoritmo_round_robin() {
     t_pcb* pcb = algoritmo_fifo();
     if (pcb != NULL) {
-        t_args_quantum* args = malloc(sizeof(t_args_quantum));
-        args->pid = pcb->pid;
-        args->socket_cpu = cpu_socket_global;
-
-        pthread_t hilo_quantum;
-        pthread_create(&hilo_quantum, NULL, hilo_cronometro_quantum, args);
-        pthread_detach(hilo_quantum);
+        lanzar_quantum(pcb->pid);
     }
     return pcb;
 }
 
 void notificar_cambio_prioridad(t_pcb* pcb) {
     if (pcb == NULL || pcb->estado != READY) return;
-    if (strcmp(algoritmo, "CMN") != 0) return; // en FIFO/RR la prioridad no tiene injerencia
-
-    pthread_mutex_lock(&mutex_ready);
-    for (int i = 0; i < list_size(cola_ready); i++) {
-        t_pcb* item = list_get(cola_ready, i);
-        if (item == pcb) {
-            list_remove(cola_ready, i);
-            list_add_in_index(cola_ready, 0, pcb);
-            break;
-        }
-    }
-    pthread_mutex_unlock(&mutex_ready);
+    if (strcmp(algoritmo, "CMN") != 0) return;
 
     if (desalojo_entre_colas && pcb_en_ejecucion != NULL
-            && pcb->prioridad_actual > pcb_en_ejecucion->prioridad_actual) {
+            && pcb->prioridad_actual < pcb_en_ejecucion->prioridad_actual) {
         if (cpu_socket_global != -1) {
-            t_paquete* interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
+            t_paquete* interrupcion = crear_paquete(INTERRUPCION_REQUEST);
             agregar_int_a_paquete(interrupcion, pcb_en_ejecucion->pid);
             enviar_paquete(interrupcion, cpu_socket_global);
             eliminar_paquete(interrupcion);
@@ -121,7 +147,6 @@ void notificar_cambio_prioridad(t_pcb* pcb) {
 void* hilo_planificador_corto_plazo(void* _unused) {
     while(1) {
         sem_wait(&sem_cpu_libre);
-        /* Esperar a que haya un PCB en READY */
         sem_wait(&sem_ready);
         pthread_mutex_lock(&mutex_ready);
 
@@ -139,24 +164,23 @@ void* hilo_planificador_corto_plazo(void* _unused) {
         pthread_mutex_unlock(&mutex_ready);
 
         while(cpu_socket_global == -1) {
-            usleep(50000); // Esperamos 50ms para no quemar el procesador
+            usleep(50000);
         }
 
         if (pcb_a_ejecutar == NULL) {
-            sem_post(&sem_cpu_libre); // Si falló algo, devolvemos la CPU
+            sem_post(&sem_cpu_libre);
             sleep(1);
             continue;
-        }   
+        }
 
         pcb_a_ejecutar->estado = EXEC;
         pcb_en_ejecucion = pcb_a_ejecutar;
-        
+
         log_info(logger, "## (%u) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
 
-        // Le mandamos el PID a la CPU para que arranque a ejecutar
         t_paquete* paquete_cpu = crear_paquete(EJECUTAR_PROCESO);
         agregar_int_a_paquete(paquete_cpu, pcb_a_ejecutar->pid);
-        
+
         enviar_paquete(paquete_cpu, cpu_socket_global);
         eliminar_paquete(paquete_cpu);
     }

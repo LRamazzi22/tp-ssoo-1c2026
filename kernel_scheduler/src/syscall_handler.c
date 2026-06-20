@@ -14,6 +14,31 @@
 extern t_log* logger;
 extern int fd_kernel_memory;
 extern pthread_mutex_t mutex_km_write;
+extern int cpu_socket_global;
+extern t_pcb* pcb_en_ejecucion;
+
+/* Helper: consume un mensaje async inesperado de KM durante una lectura sincrónica.
+   Retorna el próximo cod_op que no sea async. */
+static int leer_operacion_km_skip_async(void) {
+    while (1) {
+        int cod = recibir_operacion(fd_kernel_memory);
+        if (cod == NUEVA_MEMORIA_DISPONIBLE) {
+            int tam = 0;
+            void* buf = recibir_buffer(&tam, fd_kernel_memory);
+            log_info(logger, "KM: nueva memoria disponible (ignorada por ahora)");
+            free(buf);
+            continue;
+        }
+        if (cod == MEMORIA_CORRUPTA) {
+            int tam = 0;
+            void* buf = recibir_buffer(&tam, fd_kernel_memory);
+            free(buf);
+            log_error(logger, "BSOD: Kernel Memory reportó corrupción de memoria");
+            _exit(EXIT_FAILURE);
+        }
+        return cod;
+    }
+}
 
 t_resultado_syscall syscall_handler_procesar(uint32_t pid,
                                              const char* nombre,
@@ -36,7 +61,6 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         uint32_t dir_fisica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
         uint32_t tamanio = parametro2 ? (uint32_t)atoi(parametro2) : 0;
 
-        // 1. Pedir los bytes reales a Kernel Memory
         pthread_mutex_lock(&mutex_km_write);
         t_paquete* pkt = crear_paquete(LEER_MEMORIA);
         agregar_a_paquete(pkt, &pid, sizeof(uint32_t));
@@ -45,17 +69,23 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         enviar_paquete(pkt, fd_kernel_memory);
         eliminar_paquete(pkt);
 
-        // 2. Esperar respuesta de KM (El pasamanos)
-        int cod_op = recibir_operacion(fd_kernel_memory);
+        int cod_op = leer_operacion_km_skip_async();
         char* texto_leido = NULL;
-        if (cod_op == LEER_MEMORIA || cod_op == IO_FINALIZADA) { // Depende del enum que devuelva tu KM
+        if (cod_op == IO_FINALIZADA) {
             t_list* paquete_km = recibir_paquete(fd_kernel_memory);
-            texto_leido = strdup((char*)list_get(paquete_km, 0));
-            list_destroy_and_destroy_elements(paquete_km, free);
+            if (paquete_km && list_size(paquete_km) > 0) {
+                void* datos = list_get(paquete_km, 0);
+                texto_leido = malloc(tamanio + 1);
+                memcpy(texto_leido, datos, tamanio);
+                texto_leido[tamanio] = '\0';
+            }
+            if (paquete_km) list_destroy_and_destroy_elements(paquete_km, free);
+        } else {
+            log_error(logger, "STDOUT: respuesta inesperada de KM: %d", cod_op);
+            int tam = 0; void* buf = recibir_buffer(&tam, fd_kernel_memory); free(buf);
         }
         pthread_mutex_unlock(&mutex_km_write);
 
-        // 3. Mandar el texto real a la consola IO
         pcb_cambiar_estado(pcb, BLOCK);
         io_manager_encolar_bloqueado("STDOUT", pcb, 0, 0, texto_leido);
         free(texto_leido);
@@ -65,17 +95,15 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
     if (strcmp(nombre, "STDIN") == 0) {
         uint32_t dir_fisica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
         uint32_t tamanio = parametro2 ? (uint32_t)atoi(parametro2) : 0;
-        
+
         pcb_cambiar_estado(pcb, BLOCK);
-        // Le pasamos la dir_fisica a la función para que se la guarde
         io_manager_encolar_bloqueado("STDIN", pcb, tamanio, dir_fisica, NULL);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
-    
+
     if (strcmp(nombre, "SLEEP") == 0) {
         int tiempo_ms = parametro1 ? atoi(parametro1) : 0;
         pcb_cambiar_estado(pcb, BLOCK);
-        // Completamos los parámetros faltantes con 0
         io_manager_encolar_bloqueado("SLEEP", pcb, tiempo_ms, 0, NULL);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
@@ -87,7 +115,6 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
 
     if (strcmp(nombre, "MUTEX_LOCK") == 0) {
         mutex_lock(parametro1 ? parametro1 : "", pcb);
-        // Si el proceso quedó bloqueado (mutex ocupado), mutex_lock ya cambió su estado
         if (pcb->estado == BLOCK)
             return SYSCALL_RESULTADO_BLOQUEAR;
         return SYSCALL_RESULTADO_CONTINUAR;
@@ -114,19 +141,69 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
             return SYSCALL_RESULTADO_CONTINUAR;
         }
 
-        /* Enviar CREAR_SEGMENTO a KM */
+        log_debug(logger, "MEM_ALLOC: intentando lock mutex_km_write");
         pthread_mutex_lock(&mutex_km_write);
+        log_debug(logger, "MEM_ALLOC: mutex adquirido, enviando CREAR_SEGMENTO");
+
+        /* Enviar CREAR_SEGMENTO a KM */
         t_paquete* pkt = crear_paquete(CREAR_SEGMENTO);
         agregar_a_paquete(pkt, &pid,     sizeof(uint32_t));
         agregar_a_paquete(pkt, &seg_id,  sizeof(uint32_t));
         agregar_a_paquete(pkt, &tamanio, sizeof(uint32_t));
         enviar_paquete(pkt, fd_kernel_memory);
         eliminar_paquete(pkt);
+
+        log_debug(logger, "MEM_ALLOC: CREAR_SEGMENTO enviado, esperando respuesta de KM...");
+
+        /* Leer respuesta - puede ser SOLICITAR_COMPACTACION o RESULTADO_CREAR_SEGMENTO */
+        int cod_resp = leer_operacion_km_skip_async();
+        log_debug(logger, "MEM_ALLOC: respuesta recibida de KM: cod_op=%d", cod_resp);
+
+        if (cod_resp == SOLICITAR_COMPACTACION) {
+            /* Consumir el paquete de SOLICITAR_COMPACTACION */
+            t_list* params_comp = recibir_paquete(fd_kernel_memory);
+            if (params_comp) list_destroy_and_destroy_elements(params_comp, free);
+
+            log_info(logger, "## Inicio de compactación");
+
+            /* Con 1 CPU, la CPU ya está libre (acaba de devolver este proceso).
+               Enviamos CONFIRMAR_DESALOJO directamente. */
+            t_paquete* conf = crear_paquete(CONFIRMAR_DESALOJO);
+            agregar_int_a_paquete(conf, 1);
+            enviar_paquete(conf, fd_kernel_memory);
+            eliminar_paquete(conf);
+
+            /* Esperar FIN_COMPACTACION */
+            int cod_fin = leer_operacion_km_skip_async();
+            if (cod_fin == FIN_COMPACTACION) {
+                t_list* params_fin = recibir_paquete(fd_kernel_memory);
+                if (params_fin) list_destroy_and_destroy_elements(params_fin, free);
+                log_info(logger, "## Fin de compactación");
+            }
+
+            /* Ahora viene RESULTADO_CREAR_SEGMENTO */
+            cod_resp = leer_operacion_km_skip_async();
+        }
+
+        if (cod_resp == RESULTADO_CREAR_SEGMENTO) {
+            t_list* campos = recibir_paquete(fd_kernel_memory);
+            if (campos && list_size(campos) >= 2) {
+                int resultado = *(int*)list_get(campos, 1);
+                if (resultado == 1)
+                    log_info(logger, "## (%u) MEM_ALLOC segmento %u exitoso", pid, seg_id);
+                else
+                    log_warning(logger, "## (%u) MEM_ALLOC segmento %u falló - sin memoria", pid, seg_id);
+            }
+            if (campos) list_destroy_and_destroy_elements(campos, free);
+        } else {
+            log_error(logger, "MEM_ALLOC: respuesta inesperada de KM: %d", cod_resp);
+            int tam = 0; void* buf = recibir_buffer(&tam, fd_kernel_memory); free(buf);
+        }
+
         pthread_mutex_unlock(&mutex_km_write);
 
-        /* Bloquear proceso hasta recibir RESULTADO_CREAR_SEGMENTO del listener */
-        pcb_cambiar_estado(pcb, BLOCK);
-        return SYSCALL_RESULTADO_BLOQUEAR;
+        /* El proceso vuelve a READY (la operación ya terminó) */
+        return SYSCALL_RESULTADO_CONTINUAR;
     }
 
     if (strcmp(nombre, "MEM_FREE") == 0) {
@@ -144,7 +221,6 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
     }
 
     if (strcmp(nombre, "EXIT") == 0) {
-        /* Notificar a KM para liberar segmentos */
         pthread_mutex_lock(&mutex_km_write);
         t_paquete* pkt = crear_paquete(FINALIZAR_PROCESO_KM);
         agregar_a_paquete(pkt, &pid, sizeof(uint32_t));

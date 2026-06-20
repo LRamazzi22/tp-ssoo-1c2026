@@ -11,6 +11,8 @@
 #include <utils/protocol.h>
 #include <planificador_largo_plazo.h>
 #include <planificador_corto_plazo.h>
+#include <syscall_handler.h>
+#include <gestor_procesos.h>
 #include <utils/utils.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -27,6 +29,46 @@ extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
 extern sem_t sem_ready;
 sem_t sem_cpu_libre;
+
+static void parsear_syscall_buffer(void* buffer, int tamanio_buffer,
+                                   uint32_t* pid, int* motivo,
+                                   char** nombre, char** arg1, char** arg2) {
+    int desp = 0;
+
+    int tam_pid = 0;
+    memcpy(&tam_pid, buffer + desp, sizeof(int)); desp += sizeof(int);
+    memcpy(pid, buffer + desp, tam_pid); desp += tam_pid;
+
+    int tam_motivo = 0;
+    memcpy(&tam_motivo, buffer + desp, sizeof(int)); desp += sizeof(int);
+    memcpy(motivo, buffer + desp, tam_motivo); desp += tam_motivo;
+
+    *nombre = NULL;
+    *arg1 = NULL;
+    *arg2 = NULL;
+
+    if (desp < tamanio_buffer) {
+        int tam = 0;
+        memcpy(&tam, buffer + desp, sizeof(int)); desp += sizeof(int);
+        *nombre = malloc(tam + 1);
+        memcpy(*nombre, buffer + desp, tam); (*nombre)[tam] = '\0';
+        desp += tam;
+    }
+    if (desp < tamanio_buffer) {
+        int tam = 0;
+        memcpy(&tam, buffer + desp, sizeof(int)); desp += sizeof(int);
+        *arg1 = malloc(tam + 1);
+        memcpy(*arg1, buffer + desp, tam); (*arg1)[tam] = '\0';
+        desp += tam;
+    }
+    if (desp < tamanio_buffer) {
+        int tam = 0;
+        memcpy(&tam, buffer + desp, sizeof(int)); desp += sizeof(int);
+        *arg2 = malloc(tam + 1);
+        memcpy(*arg2, buffer + desp, tam); (*arg2)[tam] = '\0';
+        desp += tam;
+    }
+}
 
 void* atender_cliente(void* arg) {
     int client_fd = *(int*)arg;
@@ -46,16 +88,6 @@ void* atender_cliente(void* arg) {
             log_info(logger, "## CPU %s Conectada", identificador);
             cpu_socket_global = client_fd;
 
-            // Mandar PID 0 a la CPU para que empiece a ejecutar
-
-            // Verificar si es necesario, ya se realiza con el planificador(LUCAS)
-           /*  t_paquete* paquete_pid = crear_paquete(EJECUTAR_PROCESO);
-            agregar_int_a_paquete(paquete_pid, 0);  // PID = 0
-            enviar_paquete(paquete_pid, client_fd);
-            eliminar_paquete(paquete_pid);
-            log_info(logger, "## PID: 0 enviado a CPU %s", identificador); */
-
-            // Esperar que la CPU devuelva el proceso cuando termina
             while (1) {
                 int cod_op = recibir_operacion(client_fd);
                 if (cod_op == -1) {
@@ -67,43 +99,87 @@ void* atender_cliente(void* arg) {
                     void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
                     if (buffer == NULL) break;
 
-                    int desp = 0;
-
-                    int tam_pid = 0;
-                    memcpy(&tam_pid, buffer + desp, sizeof(int));
-                    desp += sizeof(int);
                     uint32_t pid = 0;
-                    memcpy(&pid, buffer + desp, tam_pid);
-                    desp += tam_pid;
-
-                    int tam_motivo = 0;
-                    memcpy(&tam_motivo, buffer + desp, sizeof(int));
-                    desp += sizeof(int);
                     int motivo = 0;
-                    memcpy(&motivo, buffer + desp, tam_motivo);
+                    char* nombre = NULL;
+                    char* arg1_str = NULL;
+                    char* arg2_str = NULL;
 
+                    parsear_syscall_buffer(buffer, tamanio_buffer,
+                                           &pid, &motivo, &nombre, &arg1_str, &arg2_str);
                     free(buffer);
 
-                    log_info(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
-                    // Por ahora: si es EXIT_PROC, logueamos fin del proceso
+                    log_debug(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
+
                     if (motivo == EXIT) {
+                        t_resultado_syscall res = syscall_handler_procesar(pid, "EXIT", NULL, NULL);
+                        (void)res;
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
-                        free(pcb_en_ejecucion);
-                        sem_post(&sem_cpu_libre);
+                        gestor_procesos_eliminar(pid);
+                        pcb_destruir(pcb_en_ejecucion);
                         pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
                     }
-                    else if (motivo == MOTIVO_FIN_QUANTUM){
-                        log_info(logger, "## (%u) Desalojado por fin de quantum", pid);
+                    else if (motivo == SEG_FAULT) {
+                        log_info(logger, "## (%u) finalizó su ejecución con motivo de SEG_FAULT", pid);
+                        // Notificar a KM para liberar segmentos
+                        pthread_mutex_lock(&mutex_km_write);
+                        t_paquete* pkt = crear_paquete(FINALIZAR_PROCESO_KM);
+                        agregar_a_paquete(pkt, &pid, sizeof(uint32_t));
+                        enviar_paquete(pkt, fd_kernel_memory);
+                        eliminar_paquete(pkt);
+                        pthread_mutex_unlock(&mutex_km_write);
+
+                        gestor_procesos_eliminar(pid);
+                        pcb_destruir(pcb_en_ejecucion);
+                        pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
+                    }
+                    else if (motivo == MOTIVO_FIN_QUANTUM) {
+                        log_info(logger, "## (%u) - Desalojado por fin de quantum", pid);
                         encolar_ready(pcb_en_ejecucion);
-                        
-                        sem_post(&sem_cpu_libre);
                         pcb_en_ejecucion = NULL;
-                    }
-                    else{
-                        log_info(logger, "## (%u) LLegue al else, el proceso se finalizo mal", pid);
                         sem_post(&sem_cpu_libre);
-                        pcb_en_ejecucion = NULL;
                     }
+                    else if (motivo == INTERRUPCION) {
+                        log_info(logger, "## (%u) - Desalojado por interrupción", pid);
+                        encolar_ready(pcb_en_ejecucion);
+                        pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
+                    }
+                    else if (motivo == SYSCALL_REQUEST_CODE) {
+                        t_resultado_syscall res = syscall_handler_procesar(pid, nombre, arg1_str, arg2_str);
+
+                        switch (res) {
+                            case SYSCALL_RESULTADO_CONTINUAR:
+                                // El proceso sigue ejecutando, reenviarlo a la CPU
+                                encolar_ready(pcb_en_ejecucion);
+                                pcb_en_ejecucion = NULL;
+                                sem_post(&sem_cpu_libre);
+                                break;
+                            case SYSCALL_RESULTADO_BLOQUEAR:
+                                // El proceso fue bloqueado por la syscall
+                                pcb_en_ejecucion = NULL;
+                                sem_post(&sem_cpu_libre);
+                                break;
+                            case SYSCALL_RESULTADO_FINALIZAR:
+                                log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
+                                gestor_procesos_eliminar(pid);
+                                pcb_destruir(pcb_en_ejecucion);
+                                pcb_en_ejecucion = NULL;
+                                sem_post(&sem_cpu_libre);
+                                break;
+                        }
+                    }
+                    else {
+                        log_warning(logger, "## (%u) Motivo de devolución desconocido: %d", pid, motivo);
+                        pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
+                    }
+
+                    free(nombre);
+                    free(arg1_str);
+                    free(arg2_str);
                 }
             }
             break;
@@ -118,7 +194,7 @@ void* atender_cliente(void* arg) {
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;
         }
-    
+
     liberar_conexion(client_fd);
     return NULL;
 }
@@ -138,7 +214,6 @@ int main(int argc, char* argv[]) {
     logger = log_create("kernel_scheduler.log", "KERNEL_SCHEDULER", true,
                          log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
 
-    // Conectar a Kernel Memory (debe estar iniciado antes)
     char* ip_km = config_get_string_value(config, "IP_KERNEL_MEMORY");
     char* puerto_km = config_get_string_value(config, "PUERTO_KERNEL_MEMORY");
     char* algoritmo_planificador = config_get_string_value(config, "PLANIFICATION_ALGORITHM");
@@ -149,6 +224,7 @@ int main(int argc, char* argv[]) {
         colas_cmn = 1;
         for (const char* p = queues_alg_raw; *p; p++)
             if (*p == ',') colas_cmn++;
+        parsear_queues_algorithms(queues_alg_raw);
     }
     char* preemption_str = config_get_string_value(config, "QUEUE_PREEMPTION");
     desalojo_entre_colas = (preemption_str != NULL && strcmp(preemption_str, "TRUE") == 0);
@@ -171,24 +247,12 @@ int main(int argc, char* argv[]) {
 
     log_info(logger, "## Conectado a Kernel Memory");
 
-    sem_init(&sem_cpu_libre, 0, 1); // El 1 es porque estoy testeando con un solo CPU
-    /* Iniciar la planificación de largo plazo (mueve NEW->READY y escucha KM) */
+    sem_init(&sem_cpu_libre, 0, 1);
     iniciar_planificacion_largo_plazo();
     iniciar_planificacion_corto_plazo(algoritmo_planificador);
-    //    
-    crear_proceso_nuevo(argv[2],0);
-    crear_proceso_nuevo(argv[2],11);
-    crear_proceso_nuevo(argv[2],12);
 
-    // Avisar a KM qué archivo ejecuta el PID 0
-    char* path_proceso = argv[2];   // el segundo argumento del KS
-    t_paquete* paquete_proceso = crear_paquete(REGISTRAR_PROCESO);
-    agregar_int_a_paquete(paquete_proceso, 0);                          // PID = 0
-    agregar_a_paquete(paquete_proceso, path_proceso, strlen(path_proceso) + 1);
-    enviar_paquete(paquete_proceso, fd_kernel_memory);
-    log_debug(logger, "REGISTRAR_PROCESO enviado - PID: 0 - Path: '%s'", path_proceso);
-    eliminar_paquete(paquete_proceso);
-    log_info(logger, "## Proceso inicial registrado: %s", path_proceso);
+    // Crear proceso inicial (PID 0, prioridad 0)
+    crear_proceso_nuevo(argv[2], 0);
 
     // Iniciar servidor para CPUs e IO
     char* puerto = config_get_string_value(config, "PUERTO_ESCUCHA");

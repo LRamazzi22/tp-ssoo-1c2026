@@ -331,9 +331,13 @@ int ejecutar_instruccion(int codigo_instruccion) {
         }
         
         case COPY_MEM: {
-            // COPY_MEM tamanio  =>  Memoria[DI] = Memoria[SI] (tamanio bytes)
+            // COPY_MEM Registro  =>  Memoria[DI] = Memoria[SI] (Registro bytes)
             if (instruccion_separada[1] == NULL) { resultado = -1; break; }
-            uint32_t tamanio = (uint32_t)atoi(instruccion_separada[1]);
+            uint32_t tamanio = 0;
+            if (!leer_registro_uint32(instruccion_separada[1], &tamanio)) {
+                log_error(logger, "COPY_MEM: registro invalido [%s]", instruccion_separada[1]);
+                resultado = -1; break;
+            }
             if (tamanio == 0) { resultado = -1; break; }
 
             uint32_t dir_fisica_src = 0;
@@ -388,7 +392,9 @@ int cpu_ejecutar_ciclo(void) {
 
     if (resultado == SEGUIR_EJECUTANDO) {
         los_registros_de_la_cpu->PC += 1;
-        if (check_interrupt()) return RESULTADO_INT;
+        int int_tipo = check_interrupt();
+        if (int_tipo == 2) return RESULTADO_INT_QUANTUM;
+        if (int_tipo == 1) return RESULTADO_INT;
     }
 
     return resultado;

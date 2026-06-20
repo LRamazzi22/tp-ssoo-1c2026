@@ -91,7 +91,11 @@ int main(int argc, char* argv[]) {
             break;
         }
         if (cod_op != EJECUTAR_PROCESO) {
-            log_warning(logger, "Se esperaba EJECUTAR_PROCESO pero llegó: %d", cod_op);
+            // Drenar el buffer del paquete para no dejar bytes sueltos en el socket
+            int tam_descarte = 0;
+            void* descarte = recibir_buffer(&tam_descarte, cpu_cliente_kernel_scheduler);
+            free(descarte);
+            log_debug(logger, "Descartando mensaje con cod_op %d (interrupción tardía)", cod_op);
             continue;
         }
 
@@ -117,6 +121,11 @@ int main(int argc, char* argv[]) {
             int resultado = cpu_ejecutar_ciclo();
 
             if (resultado == RESULTADO_SYSCALL) {
+                break;
+            }
+
+            if (resultado == RESULTADO_INT_QUANTUM) {
+                devolver_proceso_al_ks((int)MOTIVO_FIN_QUANTUM, NULL, NULL, NULL);
                 break;
             }
 

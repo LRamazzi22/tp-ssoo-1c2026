@@ -78,7 +78,7 @@ void mutex_lock(const char* nombre, t_pcb* requester) {
 		log_info(logger, "## (%u) Toma el Mutex %s", requester->pid, nombre);
 	} else {
 		t_pcb* prop = mutex->propietario;
-		if (prop != NULL && requester->prioridad_actual > prop->prioridad_actual) {
+		if (prop != NULL && requester->prioridad_actual < prop->prioridad_actual) {
 			aplicar_prioridad(prop, requester->prioridad_actual);
 			heredar_prioridad(prop);
 		}
@@ -200,7 +200,7 @@ static void heredar_prioridad(t_pcb* pcb) {
 		if (found) {
 			t_pcb* prop = m->propietario;
 			if (prop != NULL && prop != pcb) {
-				if (pcb->prioridad_actual > prop->prioridad_actual) {
+				if (pcb->prioridad_actual < prop->prioridad_actual) {
 					aplicar_prioridad(prop, pcb->prioridad_actual);
 				notificar_cambio_prioridad(prop);
 					pthread_mutex_unlock(&m->lock);
@@ -222,10 +222,11 @@ static void heredar_prioridad(t_pcb* pcb) {
 	pthread_mutex_unlock(&lista_mutex_lock);
 }
 
-static uint32_t prioridad_herencia(t_pcb* pcb) { // Deuelve el valor numérico del proceso con mayor prioridad
+static uint32_t prioridad_herencia(t_pcb* pcb) {
 	if (pcb == NULL) return 0;
-	uint32_t maxPrioridad = pcb->prioridad;
-	
+	// Empezamos con la prioridad original del proceso (menor numero = mayor prioridad)
+	uint32_t mejor_prioridad = pcb->prioridad;
+
 	pthread_mutex_lock(&lista_mutex_lock);
 	if (lista_mutex != NULL && pcb->mutexes_tomados != NULL) {
 		for (int i = 0; i < list_size(pcb->mutexes_tomados); i++) {
@@ -237,8 +238,8 @@ static uint32_t prioridad_herencia(t_pcb* pcb) { // Deuelve el valor numérico d
 				if (mutex->procesosEnEspera != NULL) {
 					for (int j = 0; j < list_size(mutex->procesosEnEspera); j++) {
 						t_pcb* procesoEsperando = list_get(mutex->procesosEnEspera, j);
-						if (procesoEsperando && procesoEsperando->prioridad_actual > maxPrioridad) {
-							maxPrioridad = procesoEsperando->prioridad_actual;
+						if (procesoEsperando && procesoEsperando->prioridad_actual < mejor_prioridad) {
+							mejor_prioridad = procesoEsperando->prioridad_actual;
 						}
 					}
 				}
@@ -247,9 +248,7 @@ static uint32_t prioridad_herencia(t_pcb* pcb) { // Deuelve el valor numérico d
 		}
 	}
 	pthread_mutex_unlock(&lista_mutex_lock);
-	if (strcmp(algoritmo, "CMN") == 0 && colas_cmn > 0 && maxPrioridad >= colas_cmn)
-		maxPrioridad = (colas_cmn - 1);
-	return maxPrioridad;
+	return mejor_prioridad;
 }
 
 static void aplicar_prioridad(t_pcb* pcb, uint32_t nueva) {

@@ -71,6 +71,8 @@ int check_interrupt(void) {
         return 0;
     }
 
+    int tipo_interrupcion = op;
+
     if (recv(cpu_cliente_kernel_scheduler, &op, sizeof(int), MSG_WAITALL) != (ssize_t)sizeof(int)) {
         return 0;
     }
@@ -83,7 +85,10 @@ int check_interrupt(void) {
     }
 
     log_info(logger, "## Interrupción recibida");
-    return 1;
+
+    if (tipo_interrupcion == INTERRUPCION_QUANTUM)
+        return 2; // fin de quantum
+    return 1; // desalojo por prioridad
 }
 
 int leer_memoria_fisica(uint32_t dir_fisica, uint32_t tamanio, void* destino) {

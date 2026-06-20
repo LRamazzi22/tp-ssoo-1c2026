@@ -358,6 +358,9 @@ void atender_cpu(int client_fd) {
 
             if (!instr) { instr = malloc(5); strcpy(instr, "EXIT"); }
 
+            int instruction_delay = config_get_int_value(config_global, "INSTRUCTION_DELAY");
+            if (instruction_delay > 0) usleep(instruction_delay * 1000);
+
             log_info(logger, "## PID: %u - Obtener instrucción: %d - Instrucción: %s", pid, pc, instr);
             t_paquete* resp = crear_paquete(RESPUESTA_INSTRUCCION);
             agregar_a_paquete(resp, instr, strlen(instr));
@@ -471,13 +474,10 @@ void atender_cpu(int client_fd) {
             escribir_en_stick(dir_fisica, tamanio, datos);
             free(buf);
 
-            pthread_mutex_lock(&mutex_ks_write);
-            // Usá un enum nuevo que tengas en tu protocolo, ej: ESCRITURA_OK
-            t_paquete* resp = crear_paquete(IO_FINALIZADA); 
-            agregar_a_paquete(resp, &pid, sizeof(uint32_t)); // ¡Clave devolver el PID!
+            t_paquete* resp = crear_paquete(ESCRIBIR_MEMORIA);
+            agregar_a_paquete(resp, &pid, sizeof(uint32_t));
             enviar_paquete(resp, client_fd);
             eliminar_paquete(resp);
-            pthread_mutex_unlock(&mutex_ks_write);
             break;
         }
 
@@ -569,6 +569,7 @@ static void atender_ks(int client_fd) {
 
                     pthread_mutex_lock(&mutex_ks_write);
                     t_paquete* pkt = crear_paquete(SOLICITAR_COMPACTACION);
+                    agregar_a_paquete(pkt, &pid, sizeof(uint32_t));
                     enviar_paquete(pkt, client_fd);
                     eliminar_paquete(pkt);
                     pthread_mutex_unlock(&mutex_ks_write);
@@ -584,6 +585,7 @@ static void atender_ks(int client_fd) {
 
                         pthread_mutex_lock(&mutex_ks_write);
                         t_paquete* fin = crear_paquete(FIN_COMPACTACION);
+                        agregar_int_a_paquete(fin, 1);
                         enviar_paquete(fin, client_fd);
                         eliminar_paquete(fin);
                         pthread_mutex_unlock(&mutex_ks_write);
@@ -607,7 +609,7 @@ static void atender_ks(int client_fd) {
                 else free(seg);
                 pthread_mutex_unlock(&mutex_lista_procesos);
 
-                log_info(logger, "## PID: %u - Segmento %u asignado (base: %u, limite: %u)", pid, seg_id, base, tamanio);
+                log_info(logger, "## PID: %u - Segmento Creado %u - Tamaño: %u", pid, seg_id, tamanio);
                 resultado = 1;
             } else {
                 log_error(logger, "## PID: %u - Sin memoria para segmento %u (%u bytes)", pid, seg_id, tamanio);

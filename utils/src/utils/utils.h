@@ -105,9 +105,10 @@ typedef enum {
     EXIT_PROC
 } t_nombre_instruccion;
 
-#define SEGUIR_EJECUTANDO  0
-#define RESULTADO_SYSCALL  2
-#define RESULTADO_INT      3
+#define SEGUIR_EJECUTANDO      0
+#define RESULTADO_SYSCALL      2
+#define RESULTADO_INT          3
+#define RESULTADO_INT_QUANTUM  4
 
 typedef struct {
     uint32_t pid;
