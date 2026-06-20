@@ -8,6 +8,8 @@
 #include <utils/protocol.h>
 #include <utils/utils.h>
 #include "ciclo_cpu.h"
+#include "contexto.h"
+#include "syscalls.h"
 #include "main.h"
 
 t_log* logger;
@@ -89,7 +91,11 @@ int main(int argc, char* argv[]) {
             break;
         }
         if (cod_op != EJECUTAR_PROCESO) {
-            log_warning(logger, "Se esperaba EJECUTAR_PROCESO pero llegó: %d", cod_op);
+            // Drenar el buffer del paquete para no dejar bytes sueltos en el socket
+            int tam_descarte = 0;
+            void* descarte = recibir_buffer(&tam_descarte, cpu_cliente_kernel_scheduler);
+            free(descarte);
+            log_debug(logger, "Descartando mensaje con cod_op %d (interrupción tardía)", cod_op);
             continue;
         }
 
@@ -109,6 +115,8 @@ int main(int argc, char* argv[]) {
 
         log_info(logger, "CPU %s recibió PID %u", id, pid_en_ejecucion);
 
+        pedir_contexto_a_km();
+
         while (1) {
             int resultado = cpu_ejecutar_ciclo();
 
@@ -116,22 +124,18 @@ int main(int argc, char* argv[]) {
                 break;
             }
 
+            if (resultado == RESULTADO_INT_QUANTUM) {
+                devolver_proceso_al_ks((int)MOTIVO_FIN_QUANTUM, NULL, NULL, NULL);
+                break;
+            }
+
             if (resultado == RESULTADO_INT) {
-                t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
-                agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
-                agregar_int_a_paquete(pkt, (int)INTERRUPCION);
-                enviar_paquete(pkt, cpu_cliente_kernel_scheduler);
-                eliminar_paquete(pkt);
+                devolver_proceso_al_ks((int)INTERRUPCION, NULL, NULL, NULL);
                 break;
             }
 
             if (resultado < 0) {
-                log_error(logger, "Error en ciclo de CPU %s, código %d, abortando proceso", id, resultado);
-                t_paquete* pkt = crear_paquete(DEVOLVER_PROCESO);
-                agregar_int_a_paquete(pkt, (int)pid_en_ejecucion);
-                agregar_int_a_paquete(pkt, (int)EXIT);
-                enviar_paquete(pkt, cpu_cliente_kernel_scheduler);
-                eliminar_paquete(pkt);
+                devolver_proceso_al_ks((int)EXIT, NULL, NULL, NULL);
                 break;
             }
         }

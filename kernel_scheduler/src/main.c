@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <IoManager.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
@@ -8,140 +9,65 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
-#include <utils/utils.h>
-
-#include <IoManager.h>
 #include <planificador_largo_plazo.h>
 #include <planificador_corto_plazo.h>
-#include <gestor_procesos.h>
-#include <mutex_manager.h>
 #include <syscall_handler.h>
+#include <gestor_procesos.h>
+#include <utils/utils.h>
+#include <errno.h>
+#include <stdbool.h>
 
 t_log* logger;
 int fd_kernel_memory;
 int cpu_socket_global = -1;
-pthread_mutex_t mutex_cpu_socket = PTHREAD_MUTEX_INITIALIZER;
 int quantum_global = 0;
+bool desalojo_entre_colas = false;
+int colas_cmn = 1;
 t_pcb* pcb_en_ejecucion = NULL;
-pthread_mutex_t mutex_pcb_ejecucion = PTHREAD_MUTEX_INITIALIZER;
-sem_t sem_cpu_libre;
-
+pthread_mutex_t mutex_km_write = PTHREAD_MUTEX_INITIALIZER;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
-extern pthread_cond_t cond_ready;
+extern sem_t sem_ready;
+sem_t sem_cpu_libre;
 
-static void devolver_a_cola_ready(t_pcb* pcb) {
-    pcb_cambiar_estado(pcb, READY);
-    pthread_mutex_lock(&mutex_ready);
-    list_add(cola_ready, pcb);
-    pthread_mutex_unlock(&mutex_ready);
-    pthread_cond_broadcast(&cond_ready);
-}
+static void parsear_syscall_buffer(void* buffer, int tamanio_buffer,
+                                   uint32_t* pid, int* motivo,
+                                   char** nombre, char** arg1, char** arg2) {
+    int desp = 0;
 
-static void finalizar_proceso_en_ejecucion(uint32_t pid, const char* motivo) {
-    pthread_mutex_lock(&mutex_pcb_ejecucion);
-    t_pcb* pcb = pcb_en_ejecucion;
-    if (pcb == NULL || pcb->pid != pid) {
-        pcb = buscar_pcb_por_pid(pid);
+    int tam_pid = 0;
+    memcpy(&tam_pid, buffer + desp, sizeof(int)); desp += sizeof(int);
+    memcpy(pid, buffer + desp, tam_pid); desp += tam_pid;
+
+    int tam_motivo = 0;
+    memcpy(&tam_motivo, buffer + desp, sizeof(int)); desp += sizeof(int);
+    memcpy(motivo, buffer + desp, tam_motivo); desp += tam_motivo;
+
+    *nombre = NULL;
+    *arg1 = NULL;
+    *arg2 = NULL;
+
+    if (desp < tamanio_buffer) {
+        int tam = 0;
+        memcpy(&tam, buffer + desp, sizeof(int)); desp += sizeof(int);
+        *nombre = malloc(tam + 1);
+        memcpy(*nombre, buffer + desp, tam); (*nombre)[tam] = '\0';
+        desp += tam;
     }
-    if (pcb == pcb_en_ejecucion) {
-        pcb_en_ejecucion = NULL;
+    if (desp < tamanio_buffer) {
+        int tam = 0;
+        memcpy(&tam, buffer + desp, sizeof(int)); desp += sizeof(int);
+        *arg1 = malloc(tam + 1);
+        memcpy(*arg1, buffer + desp, tam); (*arg1)[tam] = '\0';
+        desp += tam;
     }
-    pthread_mutex_unlock(&mutex_pcb_ejecucion);
-
-    if (pcb == NULL) {
-        log_warning(logger, "Se pidió finalizar PID %u pero no hay PCB", pid);
-        return;
+    if (desp < tamanio_buffer) {
+        int tam = 0;
+        memcpy(&tam, buffer + desp, sizeof(int)); desp += sizeof(int);
+        *arg2 = malloc(tam + 1);
+        memcpy(*arg2, buffer + desp, tam); (*arg2)[tam] = '\0';
+        desp += tam;
     }
-
-    // Si por algun motivo quedo encolado en otra estructura, lo sacamos
-    pthread_mutex_lock(&mutex_ready);
-    list_remove_element(cola_ready, pcb);
-    pthread_mutex_unlock(&mutex_ready);
-
-    mutex_manager_quitar_de_colas_de_espera(pcb);
-    io_manager_quitar_de_colas_de_espera(pcb);
-    mutex_manager_liberar_de_proceso(pcb);
-    pcb_cambiar_estado(pcb, EXIT_PROCESS);
-    log_info(logger, "## (%u) finalizó su ejecución con motivo de %s", pid, motivo);
-    gestor_procesos_eliminar(pid);
-    pcb_destruir(pcb);
-}
-
-static void procesar_devolver_proceso(int client_fd, const char* identificador) {
-    t_list* campos = recibir_paquete(client_fd);
-    if (campos == NULL || list_size(campos) < 2) {
-        log_error(logger, "Devolución de proceso con campos insuficientes");
-        if (campos) list_destroy_and_destroy_elements(campos, free);
-        return;
-    }
-
-    uint32_t pid = *(uint32_t*)list_get(campos, 0);
-    int motivo = *(int*)list_get(campos, 1);
-
-    char* nombre_syscall = NULL;
-    char* arg1 = NULL;
-    char* arg2 = NULL;
-    if (list_size(campos) >= 3) nombre_syscall = strdup((char*)list_get(campos, 2));
-    if (list_size(campos) >= 4) arg1 = strdup((char*)list_get(campos, 3));
-    if (list_size(campos) >= 5) arg2 = strdup((char*)list_get(campos, 4));
-
-    list_destroy_and_destroy_elements(campos, free);
-
-    log_debug(logger, "PID %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
-
-    if (motivo == EXIT) {
-        finalizar_proceso_en_ejecucion(pid, "EXIT");
-        sem_post(&sem_cpu_libre);
-    } else if (motivo == MOTIVO_FIN_QUANTUM || motivo == INTERRUPCION) {
-        log_info(logger, "## (%u) - Desalojado por fin de quantum", pid);
-        pthread_mutex_lock(&mutex_pcb_ejecucion);
-        t_pcb* pcb_actual = pcb_en_ejecucion;
-        if (pcb_actual != NULL && pcb_actual->pid == pid) {
-            pcb_en_ejecucion = NULL;
-        } else {
-            pcb_actual = NULL;
-        }
-        pthread_mutex_unlock(&mutex_pcb_ejecucion);
-        if (pcb_actual != NULL) {
-            devolver_a_cola_ready(pcb_actual);
-        }
-        sem_post(&sem_cpu_libre);
-    } else if (motivo == SYSCALL_REQUEST_CODE) {
-        t_resultado_syscall resultado = syscall_handler_procesar(pid, nombre_syscall, arg1, arg2);
-
-        if (resultado == SYSCALL_RESULTADO_FINALIZAR) {
-            finalizar_proceso_en_ejecucion(pid, nombre_syscall ? nombre_syscall : "EXIT");
-            sem_post(&sem_cpu_libre);
-        } else if (resultado == SYSCALL_RESULTADO_BLOQUEAR) {
-            pthread_mutex_lock(&mutex_pcb_ejecucion);
-            if (pcb_en_ejecucion != NULL && pcb_en_ejecucion->pid == pid) {
-                pcb_en_ejecucion = NULL;
-            }
-            pthread_mutex_unlock(&mutex_pcb_ejecucion);
-            sem_post(&sem_cpu_libre);
-        } else {
-            pthread_mutex_lock(&mutex_pcb_ejecucion);
-            t_pcb* pcb_actual = pcb_en_ejecucion;
-            if (pcb_actual != NULL && pcb_actual->pid == pid) {
-                pcb_en_ejecucion = NULL;
-            } else {
-                pcb_actual = NULL;
-            }
-            pthread_mutex_unlock(&mutex_pcb_ejecucion);
-            if (pcb_actual != NULL) {
-                devolver_a_cola_ready(pcb_actual);
-            }
-            sem_post(&sem_cpu_libre);
-        }
-    } else {
-        log_warning(logger, "Motivo de devolución desconocido: %d (PID %u)", motivo, pid);
-        sem_post(&sem_cpu_libre);
-    }
-
-    free(nombre_syscall);
-    free(arg1);
-    free(arg2);
 }
 
 void* atender_cliente(void* arg) {
@@ -160,38 +86,106 @@ void* atender_cliente(void* arg) {
     switch (tipo) {
         case MODULO_CPU: {
             log_info(logger, "## CPU %s Conectada", identificador);
-            pthread_mutex_lock(&mutex_cpu_socket);
             cpu_socket_global = client_fd;
-            pthread_mutex_unlock(&mutex_cpu_socket);
 
             while (1) {
                 int cod_op = recibir_operacion(client_fd);
                 if (cod_op == -1) {
                     log_info(logger, "CPU %s desconectada", identificador);
-                    pthread_mutex_lock(&mutex_cpu_socket);
-                    cpu_socket_global = -1;
-                    pthread_mutex_unlock(&mutex_cpu_socket);
-                    // Si quedo un proceso ejecutando, lo devolvemos a READY
-                    pthread_mutex_lock(&mutex_pcb_ejecucion);
-                    t_pcb* pcb_huerfano = pcb_en_ejecucion;
-                    pcb_en_ejecucion = NULL;
-                    pthread_mutex_unlock(&mutex_pcb_ejecucion);
-                    if (pcb_huerfano != NULL) {
-                        devolver_a_cola_ready(pcb_huerfano);
-                        sem_post(&sem_cpu_libre);
-                    }
                     break;
                 }
                 if (cod_op == DEVOLVER_PROCESO) {
-                    procesar_devolver_proceso(client_fd, identificador);
-                } else {
-                    log_warning(logger, "Operación desconocida de CPU %s: %d", identificador, cod_op);
+                    int tamanio_buffer = 0;
+                    void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
+                    if (buffer == NULL) break;
+
+                    uint32_t pid = 0;
+                    int motivo = 0;
+                    char* nombre = NULL;
+                    char* arg1_str = NULL;
+                    char* arg2_str = NULL;
+
+                    parsear_syscall_buffer(buffer, tamanio_buffer,
+                                           &pid, &motivo, &nombre, &arg1_str, &arg2_str);
+                    free(buffer);
+
+                    log_debug(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
+
+                    if (motivo == EXIT) {
+                        t_resultado_syscall res = syscall_handler_procesar(pid, "EXIT", NULL, NULL);
+                        (void)res;
+                        log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
+                        gestor_procesos_eliminar(pid);
+                        pcb_destruir(pcb_en_ejecucion);
+                        pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
+                    }
+                    else if (motivo == SEG_FAULT) {
+                        log_info(logger, "## (%u) finalizó su ejecución con motivo de SEG_FAULT", pid);
+                        // Notificar a KM para liberar segmentos
+                        pthread_mutex_lock(&mutex_km_write);
+                        t_paquete* pkt = crear_paquete(FINALIZAR_PROCESO_KM);
+                        agregar_a_paquete(pkt, &pid, sizeof(uint32_t));
+                        enviar_paquete(pkt, fd_kernel_memory);
+                        eliminar_paquete(pkt);
+                        pthread_mutex_unlock(&mutex_km_write);
+
+                        gestor_procesos_eliminar(pid);
+                        pcb_destruir(pcb_en_ejecucion);
+                        pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
+                    }
+                    else if (motivo == MOTIVO_FIN_QUANTUM) {
+                        log_info(logger, "## (%u) - Desalojado por fin de quantum", pid);
+                        encolar_ready(pcb_en_ejecucion);
+                        pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
+                    }
+                    else if (motivo == INTERRUPCION) {
+                        log_info(logger, "## (%u) - Desalojado por interrupción", pid);
+                        encolar_ready(pcb_en_ejecucion);
+                        pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
+                    }
+                    else if (motivo == SYSCALL_REQUEST_CODE) {
+                        t_resultado_syscall res = syscall_handler_procesar(pid, nombre, arg1_str, arg2_str);
+
+                        switch (res) {
+                            case SYSCALL_RESULTADO_CONTINUAR:
+                                // El proceso sigue ejecutando, reenviarlo a la CPU
+                                encolar_ready(pcb_en_ejecucion);
+                                pcb_en_ejecucion = NULL;
+                                sem_post(&sem_cpu_libre);
+                                break;
+                            case SYSCALL_RESULTADO_BLOQUEAR:
+                                // El proceso fue bloqueado por la syscall
+                                pcb_en_ejecucion = NULL;
+                                sem_post(&sem_cpu_libre);
+                                break;
+                            case SYSCALL_RESULTADO_FINALIZAR:
+                                log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
+                                gestor_procesos_eliminar(pid);
+                                pcb_destruir(pcb_en_ejecucion);
+                                pcb_en_ejecucion = NULL;
+                                sem_post(&sem_cpu_libre);
+                                break;
+                        }
+                    }
+                    else {
+                        log_warning(logger, "## (%u) Motivo de devolución desconocido: %d", pid, motivo);
+                        pcb_en_ejecucion = NULL;
+                        sem_post(&sem_cpu_libre);
+                    }
+
+                    free(nombre);
+                    free(arg1_str);
+                    free(arg2_str);
                 }
             }
             break;
         }
         case MODULO_IO: {
-            log_info(logger, "## IO %s Conectada", identificador);
+            log_info(logger, "## IO %s Conectado", identificador);
             io_manager_registrar(identificador, client_fd);
             io_manager_atender_respuestas(identificador, client_fd);
             break;
@@ -199,7 +193,7 @@ void* atender_cliente(void* arg) {
         default:
             log_warning(logger, "Módulo inesperado: %s", nombre_modulo(tipo));
             break;
-    }
+        }
 
     liberar_conexion(client_fd);
     return NULL;
@@ -225,6 +219,16 @@ int main(int argc, char* argv[]) {
     char* algoritmo_planificador = config_get_string_value(config, "PLANIFICATION_ALGORITHM");
     quantum_global = config_get_int_value(config, "RR_QUANTUM");
 
+    char* queues_alg_raw = config_get_string_value(config, "QUEUES_ALGORITHMS");
+    if (queues_alg_raw != NULL) {
+        colas_cmn = 1;
+        for (const char* p = queues_alg_raw; *p; p++)
+            if (*p == ',') colas_cmn++;
+        parsear_queues_algorithms(queues_alg_raw);
+    }
+    char* preemption_str = config_get_string_value(config, "QUEUE_PREEMPTION");
+    desalojo_entre_colas = (preemption_str != NULL && strcmp(preemption_str, "TRUE") == 0);
+
     fd_kernel_memory = crear_conexion(logger, ip_km, puerto_km);
     if (fd_kernel_memory == -1) {
         log_error(logger, "No se pudo conectar a Kernel Memory");
@@ -244,16 +248,13 @@ int main(int argc, char* argv[]) {
     log_info(logger, "## Conectado a Kernel Memory");
 
     sem_init(&sem_cpu_libre, 0, 1);
-
-    gestor_procesos_inicializar();
-    mutex_manager_inicializar();
-    io_manager_inicializar();
-
     iniciar_planificacion_largo_plazo();
     iniciar_planificacion_corto_plazo(algoritmo_planificador);
 
-    crear_proceso_inicial(argv[2]);
+    // Crear proceso inicial (PID 0, prioridad 0)
+    crear_proceso_nuevo(argv[2], 0);
 
+    // Iniciar servidor para CPUs e IO
     char* puerto = config_get_string_value(config, "PUERTO_ESCUCHA");
     int server_fd = iniciar_servidor(logger, puerto);
     if (server_fd == -1) {

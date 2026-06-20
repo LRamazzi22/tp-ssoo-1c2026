@@ -1,201 +1,257 @@
-#include <mutex_manager.h>
+#include "mutex_manager.h"
 #include <stdlib.h>
 #include <string.h>
-#include <pthread.h>
+#include <stdbool.h>
 #include <commons/log.h>
-#include <commons/collections/list.h>
-#include <commons/collections/queue.h>
+#include <semaphore.h>
+#include <planificador_largo_plazo.h>
+#include <planificador_corto_plazo.h>
 #include <utils/utils.h>
-#include <gestor_procesos.h>
+#include <utils/protocol.h>
 
 extern t_log* logger;
-extern t_list* cola_ready;
-extern pthread_mutex_t mutex_ready;
-extern pthread_cond_t cond_ready;
+extern char algoritmo[];
+extern int colas_cmn;
 
-typedef struct {
-    char* nombre;
-    bool tomado;
-    uint32_t pid_dueno;
-    t_queue* procesos_esperando;
-} t_mutex;
+static t_list* lista_mutex = NULL; // Lista global de mutex
+static pthread_mutex_t lista_mutex_lock = PTHREAD_MUTEX_INITIALIZER; // Protege a lista_mutex
 
-static t_list* lista_mutex = NULL;
-static pthread_mutex_t mutex_lista = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t prioridad_herencia(t_pcb* pcb);
+static void aplicar_prioridad(t_pcb* pcb, uint32_t nueva);
+static void heredar_prioridad(t_pcb* pcb);
 
-void mutex_manager_inicializar(void) {
-    pthread_mutex_lock(&mutex_lista);
-    if (lista_mutex == NULL) {
-        lista_mutex = list_create();
-    }
-    pthread_mutex_unlock(&mutex_lista);
+static int buscar_mutex_en_lista(const char* nombre) {
+	if (lista_mutex != NULL) {
+		for (int i = 0; i < list_size(lista_mutex); i++) {
+			t_mutex* mutex = list_get(lista_mutex, i);
+			if (strcmp(mutex->nombre, nombre) == 0) {
+				return i;
+			}
+		}
+	}
+	return -1;
 }
 
-static t_mutex* buscar_mutex(const char* nombre) {
-    if (lista_mutex == NULL) return NULL;
-    for (int i = 0; i < list_size(lista_mutex); i++) {
-        t_mutex* m = list_get(lista_mutex, i);
-        if (strcmp(m->nombre, nombre) == 0) {
-            return m;
-        }
-    }
-    return NULL;
+void mutex_create(const char* nombre) {
+	if (nombre == NULL) return;
+
+	pthread_mutex_lock(&lista_mutex_lock);
+	if (lista_mutex == NULL) lista_mutex = list_create();
+	if (buscar_mutex_en_lista(nombre) == -1) {
+		t_mutex* mutex = malloc(sizeof(t_mutex));
+		mutex->nombre = strdup(nombre); // Usamos strdup para reservar memoria para el nombre
+		mutex->propietario = NULL;
+		mutex->procesosEnEspera = list_create();
+		pthread_mutex_init(&mutex->lock, NULL); // Inicializamos el mutex interno con atributos por defecto
+		list_add(lista_mutex, mutex); // Agregamos el mutex a la lista de mutex
+		log_info(logger, "mutex_create: creado mutex %s", nombre);
+	} else {
+		log_warning(logger, "mutex_create: mutex %s ya existe", nombre);
+	}
+	pthread_mutex_unlock(&lista_mutex_lock);
 }
 
-void mutex_manager_crear(uint32_t pid, const char* nombre) {
-    pthread_mutex_lock(&mutex_lista);
+void mutex_lock(const char* nombre, t_pcb* requester) {
+	if (nombre == NULL || requester == NULL) return;
 
-    if (buscar_mutex(nombre) != NULL) {
-        log_warning(logger, "El mutex %s ya existía, ignoro el create del PID %u", nombre, pid);
-        pthread_mutex_unlock(&mutex_lista);
-        return;
-    }
+	if (requester->mutexes_tomados == NULL) {
+		requester->mutexes_tomados = list_create();
+		log_warning(logger, "mutex_lock: pcb %u no tenia lista mutexes_tomados, se inicializo.", requester->pid);
+	}
 
-    t_mutex* nuevo = malloc(sizeof(t_mutex));
-    nuevo->nombre = strdup(nombre);
-    nuevo->tomado = false;
-    nuevo->pid_dueno = 0;
-    nuevo->procesos_esperando = queue_create();
+	pthread_mutex_lock(&lista_mutex_lock);
+	if (lista_mutex == NULL) lista_mutex = list_create();
+	int idx = buscar_mutex_en_lista(nombre);
+	if (idx == -1) {
+		log_warning(logger, "mutex_lock: mutex %s no existe (use mutex_create primero)", nombre);
+		pthread_mutex_unlock(&lista_mutex_lock);
+		return;
+	}
+	t_mutex* mutex = list_get(lista_mutex, idx);
 
-    list_add(lista_mutex, nuevo);
-    pthread_mutex_unlock(&mutex_lista);
+	pthread_mutex_lock(&mutex->lock);
+	pthread_mutex_unlock(&lista_mutex_lock);
 
-    log_info(logger, "## (%u) creó el Mutex %s", pid, nombre);
+	if (mutex->propietario == NULL) {
+		mutex->propietario = requester;
+		list_add(requester->mutexes_tomados, strdup(nombre)); // Agregamos el mutex a la lista de mutexes tomados por el proceso
+		log_info(logger, "## (%u) Toma el Mutex %s", requester->pid, nombre);
+	} else {
+		t_pcb* prop = mutex->propietario;
+		if (prop != NULL && requester->prioridad_actual < prop->prioridad_actual) {
+			aplicar_prioridad(prop, requester->prioridad_actual);
+			heredar_prioridad(prop);
+		}
+
+		list_add(mutex->procesosEnEspera, requester);
+		log_info(logger, "## (%u) - Solicitó syscall: MUTEX_LOCK (encolado en %s)", requester->pid, nombre);
+		pcb_cambiar_estado(requester, BLOCK);
+	}
+	pthread_mutex_unlock(&mutex->lock);
 }
 
-bool mutex_manager_lock(t_pcb* pcb, const char* nombre) {
-    pthread_mutex_lock(&mutex_lista);
+void mutex_unlock(const char* nombre, t_pcb* requester) {
+	if (nombre == NULL || requester == NULL) return;
 
-    t_mutex* m = buscar_mutex(nombre);
-    if (m == NULL) {
-        // No fue creado antes, el comportamiento queda a definir. Por ahora lo dejamos pasar.
-        pthread_mutex_unlock(&mutex_lista);
-        log_warning(logger, "PID %u quiso tomar el mutex %s sin haberlo creado", pcb->pid, nombre);
-        return true;
-    }
+	pthread_mutex_lock(&lista_mutex_lock);
+	int idx = buscar_mutex_en_lista(nombre);
+	if (idx == -1) {
+		log_warning(logger, "mutex_unlock: mutex %s no existe", nombre);
+		pthread_mutex_unlock(&lista_mutex_lock);
+		return;
+	}
+	t_mutex* mutex = list_get(lista_mutex, idx);
 
-    if (!m->tomado) {
-        m->tomado = true;
-        m->pid_dueno = pcb->pid;
-        list_add(pcb->mutexes_tomados, strdup(nombre));
-        pthread_mutex_unlock(&mutex_lista);
-        log_info(logger, "## (%u) Toma el Mutex %s", pcb->pid, nombre);
-        return true;
-    }
+	pthread_mutex_lock(&mutex->lock);
+	if (mutex->propietario != requester) {
+		log_warning(logger, "Intento de unlock inválido: PID %u no es propietario de %s", requester->pid, nombre);
+		pthread_mutex_unlock(&mutex->lock);
+		pthread_mutex_unlock(&lista_mutex_lock);
+		return;
+	}
 
-    // Estaba tomado, dejamos al proceso esperando en la cola del mutex
-    queue_push(m->procesos_esperando, pcb);
-    pthread_mutex_unlock(&mutex_lista);
-    log_info(logger, "## (%u) bloqueado esperando Mutex %s", pcb->pid, nombre);
-    return false;
+	if (requester->mutexes_tomados != NULL) {
+		for (int i = 0; i < list_size(requester->mutexes_tomados); i++) {
+			char* s = list_get(requester->mutexes_tomados, i);
+			if (s && strcmp(s, nombre) == 0) {
+				char* removed = list_remove(requester->mutexes_tomados, i);
+				free(removed);
+				break;
+			}
+		}
+	} else {
+		log_warning(logger, "mutex_unlock: pcb %u no tenia lista mutexes_tomados al liberar %s", requester->pid, nombre);
+	}
+
+	t_pcb* ant_prop = requester; // Guardamos el anterior propietario para recalcular su prioridad
+
+	if (mutex->procesosEnEspera != NULL && !list_is_empty(mutex->procesosEnEspera)) {
+		t_pcb* siguiente = list_remove(mutex->procesosEnEspera, 0); // Sacamos al siguiente proceso de la lista de espera
+		mutex->propietario = siguiente; // Le asignamos el mutex al siguiente proceso
+		list_add(siguiente->mutexes_tomados, strdup(nombre)); 
+		pthread_mutex_unlock(&mutex->lock);
+		pthread_mutex_unlock(&lista_mutex_lock);
+
+		log_info(logger, "## (%u) Toma el Mutex %s", siguiente->pid, nombre);
+		pcb_cambiar_estado(siguiente, READY);
+		encolar_ready(siguiente);
+	} else {
+		mutex->propietario = NULL;
+		log_info(logger, "## (%u) Libera el Mutex %s", requester->pid, nombre);
+		pthread_mutex_unlock(&mutex->lock);
+		pthread_mutex_unlock(&lista_mutex_lock);
+	}
+	
+	if (ant_prop != NULL) {
+		uint32_t nueva = prioridad_herencia(ant_prop);
+		aplicar_prioridad(ant_prop, nueva);
+	}
 }
 
-bool mutex_manager_unlock(uint32_t pid, const char* nombre) {
-    pthread_mutex_lock(&mutex_lista);
+void mutex_destroy(const char* nombre) {
+	if (nombre == NULL) return;
+	pthread_mutex_lock(&lista_mutex_lock);
+	if (lista_mutex == NULL) {
+		pthread_mutex_unlock(&lista_mutex_lock);
+		return;
+	}
 
-    t_mutex* m = buscar_mutex(nombre);
-    if (m == NULL) {
-        pthread_mutex_unlock(&mutex_lista);
-        log_warning(logger, "PID %u intentó liberar el mutex %s y no existe", pid, nombre);
-        return false;
-    }
+	int idx = buscar_mutex_en_lista(nombre);
+	if (idx != -1) {
+		t_mutex* mutex = list_get(lista_mutex, idx);
+		pthread_mutex_lock(&mutex->lock);
+		if (mutex->procesosEnEspera != NULL && !list_is_empty(mutex->procesosEnEspera)) {
+			log_error(logger, "mutex_destroy: intento de destruir mutex %s con procesos en espera (%d). Operación abortada.", nombre, list_size(mutex->procesosEnEspera));
+			pthread_mutex_unlock(&mutex->lock);
+			pthread_mutex_unlock(&lista_mutex_lock);
+			return;
+		}
+		if (mutex->propietario != NULL) {
+			log_warning(logger, "mutex_destroy: destruyendo mutex %s que todavia tiene propietario PID %u", nombre, mutex->propietario->pid);
+		}
 
-    if (!m->tomado || m->pid_dueno != pid) {
-        pthread_mutex_unlock(&mutex_lista);
-        log_warning(logger, "PID %u quiso liberar el mutex %s que no tenía", pid, nombre);
-        return false;
-    }
+		list_remove(lista_mutex, idx);
+		free(mutex->nombre);
+		if (mutex->procesosEnEspera != NULL) list_destroy(mutex->procesosEnEspera);
+		pthread_mutex_unlock(&mutex->lock);
+		pthread_mutex_destroy(&mutex->lock);
+		free(mutex);
+	}
 
-    // Lo sacamos de la lista del dueño anterior
-    t_pcb* pcb_dueno = buscar_pcb_por_pid(pid);
-    if (pcb_dueno != NULL && pcb_dueno->mutexes_tomados != NULL) {
-        for (int i = 0; i < list_size(pcb_dueno->mutexes_tomados); i++) {
-            char* nombre_guardado = list_get(pcb_dueno->mutexes_tomados, i);
-            if (strcmp(nombre_guardado, nombre) == 0) {
-                list_remove_and_destroy_element(pcb_dueno->mutexes_tomados, i, free);
-                break;
-            }
-        }
-    }
-
-    log_info(logger, "## (%u) Libera el Mutex %s", pid, nombre);
-
-    // Si había alguien esperando, se lo damos y lo mandamos a READY
-    if (!queue_is_empty(m->procesos_esperando)) {
-        t_pcb* siguiente = queue_pop(m->procesos_esperando);
-        m->pid_dueno = siguiente->pid;
-        list_add(siguiente->mutexes_tomados, strdup(nombre));
-        log_info(logger, "## (%u) Toma el Mutex %s", siguiente->pid, nombre);
-
-        pcb_cambiar_estado(siguiente, READY);
-        pthread_mutex_lock(&mutex_ready);
-        list_add(cola_ready, siguiente);
-        pthread_mutex_unlock(&mutex_ready);
-        pthread_cond_broadcast(&cond_ready);
-    } else {
-        m->tomado = false;
-        m->pid_dueno = 0;
-    }
-
-    pthread_mutex_unlock(&mutex_lista);
-    return true;
+	pthread_mutex_unlock(&lista_mutex_lock);
 }
 
-void mutex_manager_quitar_de_colas_de_espera(t_pcb* pcb) {
-    if (pcb == NULL) return;
+static void heredar_prioridad(t_pcb* pcb) {
+	if (pcb == NULL) return;
+	pthread_mutex_lock(&lista_mutex_lock);
+	if (lista_mutex == NULL) {
+		pthread_mutex_unlock(&lista_mutex_lock);
+		return;
+	}
 
-    pthread_mutex_lock(&mutex_lista);
-    if (lista_mutex == NULL) {
-        pthread_mutex_unlock(&mutex_lista);
-        return;
-    }
+	for (int i = 0; i < list_size(lista_mutex); i++) {
+		t_mutex* m = (t_mutex*)list_get(lista_mutex, i);
+		pthread_mutex_lock(&m->lock);
+		bool found = false;
+		for (int j = 0; j < list_size(m->procesosEnEspera); j++) {
+			t_pcb* waiter = (t_pcb*)list_get(m->procesosEnEspera, j);
+			if (waiter == pcb) { found = true; break; }
+		}
+		if (found) {
+			t_pcb* prop = m->propietario;
+			if (prop != NULL && prop != pcb) {
+				if (pcb->prioridad_actual < prop->prioridad_actual) {
+					aplicar_prioridad(prop, pcb->prioridad_actual);
+				notificar_cambio_prioridad(prop);
+					pthread_mutex_unlock(&m->lock);
+					pthread_mutex_unlock(&lista_mutex_lock);
+					heredar_prioridad(prop);
+					pthread_mutex_lock(&lista_mutex_lock);
+					i = -1; // se incrementa a 0 al final del for
+				} else {
+					pthread_mutex_unlock(&m->lock);
+				}
+			} else {
+				pthread_mutex_unlock(&m->lock);
+			}
+		} else {
+			pthread_mutex_unlock(&m->lock);
+		}
+	}
 
-    // Vaciamos cada cola en una temporal y reencolamos sin el pcb objetivo
-    for (int i = 0; i < list_size(lista_mutex); i++) {
-        t_mutex* m = list_get(lista_mutex, i);
-        if (m->procesos_esperando == NULL) continue;
-
-        t_queue* nueva = queue_create();
-        while (!queue_is_empty(m->procesos_esperando)) {
-            t_pcb* candidato = queue_pop(m->procesos_esperando);
-            if (candidato != pcb) {
-                queue_push(nueva, candidato);
-            }
-        }
-        queue_destroy(m->procesos_esperando);
-        m->procesos_esperando = nueva;
-    }
-    pthread_mutex_unlock(&mutex_lista);
+	pthread_mutex_unlock(&lista_mutex_lock);
 }
 
-void mutex_manager_liberar_de_proceso(t_pcb* pcb) {
-    if (pcb == NULL) return;
+static uint32_t prioridad_herencia(t_pcb* pcb) {
+	if (pcb == NULL) return 0;
+	// Empezamos con la prioridad original del proceso (menor numero = mayor prioridad)
+	uint32_t mejor_prioridad = pcb->prioridad;
 
-    // Buscamos qué mutex tiene tomados este pid y los liberamos uno por uno
-    pthread_mutex_lock(&mutex_lista);
-    if (lista_mutex == NULL) {
-        pthread_mutex_unlock(&mutex_lista);
-        return;
-    }
+	pthread_mutex_lock(&lista_mutex_lock);
+	if (lista_mutex != NULL && pcb->mutexes_tomados != NULL) {
+		for (int i = 0; i < list_size(pcb->mutexes_tomados); i++) {
+			char* nombre = list_get(pcb->mutexes_tomados, i);
+			int idx = buscar_mutex_en_lista(nombre);
+			if (idx != -1) {
+				t_mutex* mutex = list_get(lista_mutex, idx);
+				pthread_mutex_lock(&mutex->lock);
+				if (mutex->procesosEnEspera != NULL) {
+					for (int j = 0; j < list_size(mutex->procesosEnEspera); j++) {
+						t_pcb* procesoEsperando = list_get(mutex->procesosEnEspera, j);
+						if (procesoEsperando && procesoEsperando->prioridad_actual < mejor_prioridad) {
+							mejor_prioridad = procesoEsperando->prioridad_actual;
+						}
+					}
+				}
+				pthread_mutex_unlock(&mutex->lock);
+			}
+		}
+	}
+	pthread_mutex_unlock(&lista_mutex_lock);
+	return mejor_prioridad;
+}
 
-    t_list* a_liberar = list_create();
-    for (int i = 0; i < list_size(lista_mutex); i++) {
-        t_mutex* m = list_get(lista_mutex, i);
-        if (m->tomado && m->pid_dueno == pcb->pid) {
-            list_add(a_liberar, strdup(m->nombre));
-        }
-    }
-    pthread_mutex_unlock(&mutex_lista);
-
-    // Limpiamos la lista del pcb antes para que el unlock no intente volver a sacarlos
-    if (pcb->mutexes_tomados != NULL) {
-        list_clean_and_destroy_elements(pcb->mutexes_tomados, free);
-    }
-
-    while (!list_is_empty(a_liberar)) {
-        char* nombre = list_remove(a_liberar, 0);
-        mutex_manager_unlock(pcb->pid, nombre);
-        free(nombre);
-    }
-    list_destroy(a_liberar);
+static void aplicar_prioridad(t_pcb* pcb, uint32_t nueva) {
+	if (pcb == NULL) return;
+	pcb_cambiar_prioridad(pcb, nueva);
 }

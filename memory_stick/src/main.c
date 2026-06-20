@@ -7,10 +7,103 @@
 #include <commons/config.h>
 #include <utils/sockets.h>
 #include <utils/protocol.h>
+#include <utils/utils.h>
 
 t_log* logger;
 void* memoria;
 int tamanio;
+int retardo_memoria;
+
+
+
+void procesar_peticiones_kernel_memory(int client_fd){
+    while (1) {
+        int cod_op = recibir_operacion(client_fd);
+        if (cod_op <= 0) {
+            log_info(logger, "Se desconectó un cliente (FD: %d)", client_fd);
+            break;
+        }
+
+    switch (cod_op) {
+        case LEER_MEMORIA: {
+            // 1. Recibimos la dirección y el tamaño a leer
+            t_list* paquete = recibir_paquete(client_fd);
+            uint32_t* ptr_dir_fisica = list_get(paquete, 0);
+            uint32_t* ptr_tamanio = list_get(paquete, 1);
+
+            uint32_t dir_fisica = *ptr_dir_fisica;
+            uint32_t tamanio = *ptr_tamanio;
+
+            // 2. Simulamos el retardo de hardware
+            usleep(retardo_memoria * 1000); 
+
+            // 3. Extraemos la información de nuestra RAM virtual
+            void* datos_leidos = malloc(tamanio);
+            memcpy(datos_leidos, memoria + dir_fisica, tamanio);
+
+            // 4. Log Obligatorio
+            // Nota de color: El enunciado oficial v1.1 dice literalmente "Lectura: ## Lectura de <CANTIDAD ESCRITA> bytes"
+            // Seguramente fue un error de copy-paste de la cátedra, pero para cumplirlo al pie de la letra lo ponemos así:
+            log_info(logger, "## Lectura de %u bytes", tamanio); 
+
+            // 5. Enviamos de vuelta el contenido leído
+            // OJO ACÁ: Usá el enum que corresponda a "respuesta de lectura" en tu protocol.h (ej: RESPUESTA_LECTURA o MENSAJE)
+            t_paquete* paquete_respuesta = crear_paquete(IO_FINALIZADA); 
+            agregar_a_paquete(paquete_respuesta, datos_leidos, tamanio);
+            enviar_paquete(paquete_respuesta, client_fd);
+            eliminar_paquete(paquete_respuesta);
+
+            free(datos_leidos);
+            list_destroy_and_destroy_elements(paquete, free);
+            break;
+        }
+        case ESCRIBIR_MEMORIA: {
+            t_list* paquete = recibir_paquete(client_fd);
+
+            uint32_t* ptr_dir_fisica = list_get(paquete, 0);
+            uint32_t* ptr_tamanio = list_get(paquete, 1);
+            void* datos_a_escribir = list_get(paquete, 2);
+
+            uint32_t dir_fisica = *ptr_dir_fisica;
+            uint32_t tamanio = *ptr_tamanio;
+
+            // 2. Simulamos el retardo de hardware
+            usleep(retardo_memoria * 1000);
+
+            // 3. Escribimos en el chip virtual
+            memcpy(memoria + dir_fisica, datos_a_escribir, tamanio);
+
+            // 4. Log obligatorio
+            log_info(logger, "## Escritura de %u bytes", tamanio);
+
+            // --- TEST ---
+            char* texto_prueba = malloc(tamanio + 1);
+            memcpy(texto_prueba, memoria + dir_fisica, tamanio);
+            texto_prueba[tamanio] = '\0';
+            log_debug(logger, "[TEST] En la dir física %u se escribió exitosamente: %s", dir_fisica, texto_prueba);
+            free(texto_prueba);
+            
+            list_destroy_and_destroy_elements(paquete, free);
+
+            // 5. Devolvemos la confirmación ¡AHORA CON UN DATO ADENTRO!
+            t_paquete* paquete_ok = crear_paquete(IO_FINALIZADA);
+            int confirmacion = 1;
+            agregar_a_paquete(paquete_ok, &confirmacion, sizeof(int)); // <-- El parche antibloqueo
+            enviar_paquete(paquete_ok, client_fd);
+            eliminar_paquete(paquete_ok);
+
+            break;
+        }
+        }
+        
+    }
+}
+void* escuchar_kernel_memory(void* arg) {
+    int fd_km = *(int*)arg;
+    free(arg);
+    procesar_peticiones_kernel_memory(fd_km);
+    return NULL;
+}
 
 void* atender_cliente(void* arg) {
     int client_fd = *(int*)arg;
@@ -34,10 +127,9 @@ void* atender_cliente(void* arg) {
             break;
     }
 
-    // Mantener conexión activa hasta desconexión
-    // En futuros checkpoints se procesarán lecturas/escrituras
-    char buf;
-    while (recv(client_fd, &buf, 1, 0) > 0);
+    // ¡ACÁ ESTÁ LA MAGIA! 
+    // Llamamos a la función que procesa la memoria y se queda en el while(1)
+    procesar_peticiones_kernel_memory(client_fd);
 
     liberar_conexion(client_fd);
     return NULL;
@@ -61,6 +153,7 @@ int main(int argc, char* argv[]) {
     logger = log_create("memory_stick.log", "MEMORY_STICK", true,
                          log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
 
+    retardo_memoria = config_get_int_value(config, "MEMORY_DELAY"); 
     // Reservar memoria con malloc
     memoria = malloc(tamanio);
     if (memoria == NULL) {
@@ -95,6 +188,12 @@ int main(int argc, char* argv[]) {
     }
 
     log_info(logger, "## Conectado a Kernel Memory");
+
+    int* fd_km_ptr = malloc(sizeof(int));
+    *fd_km_ptr = fd_kernel_memory;
+    pthread_t hilo_km;
+    pthread_create(&hilo_km, NULL, escuchar_kernel_memory, fd_km_ptr);
+    pthread_detach(hilo_km);
 
     // Iniciar servidor para CPUs
     char* puerto = config_get_string_value(config, "PUERTO_ESCUCHA");

@@ -30,7 +30,19 @@ typedef enum{
     ACTUALIZAR_CONTEXTO,
     PEDIR_CONTEXTO,
     INTERRUPCION_QUANTUM,
-    IO_FINALIZADA
+    IO_FINALIZADA,
+    LEER_MEMORIA,
+    ESCRIBIR_MEMORIA,
+    CREAR_SEGMENTO,
+    ELIMINAR_SEGMENTO,
+    FINALIZAR_PROCESO_KM,
+    SOLICITAR_COMPACTACION,
+    CONFIRMAR_DESALOJO,
+    FIN_COMPACTACION,
+    NUEVA_MEMORIA_DISPONIBLE,
+    MEMORIA_CORRUPTA,
+    RESULTADO_CREAR_SEGMENTO,
+    ESCRITURA_OK
 } op_code;
 
 typedef enum{
@@ -47,7 +59,8 @@ typedef enum {
     EXIT = 1,
     INTERRUPCION = 2,
     SYSCALL_REQUEST_CODE = 3,
-    MOTIVO_FIN_QUANTUM = 4
+    MOTIVO_FIN_QUANTUM = 4,
+    SEG_FAULT = 5
 } t_motivo_devolucion;
 
 typedef struct{
@@ -64,6 +77,12 @@ typedef struct{
     uint32_t DI; //direccion logica de memoria destino
 
 }t_registros_cpu;
+
+typedef struct{
+    uint32_t id;
+    uint32_t base;
+    uint32_t limite;
+}t_segmento;
 
 typedef enum {
     NOOP,
@@ -86,14 +105,16 @@ typedef enum {
     EXIT_PROC
 } t_nombre_instruccion;
 
-#define SEGUIR_EJECUTANDO  0
-#define RESULTADO_SYSCALL  2
-#define RESULTADO_INT      3
+#define SEGUIR_EJECUTANDO      0
+#define RESULTADO_SYSCALL      2
+#define RESULTADO_INT          3
+#define RESULTADO_INT_QUANTUM  4
 
 typedef struct {
     uint32_t pid;
     psw estado;
     uint32_t prioridad;                // Para CMN
+    uint32_t prioridad_actual;         // Para Herencia de Prioridades      
     t_registros_cpu registros;         // Contexto
     uint32_t quantum_restante;         // Para RR
     uint32_t tiempo_bloqueado;         // Para SUSPENSION_TIMEOUT
@@ -125,6 +146,7 @@ t_pcb* pcb_crear(uint32_t pid, uint32_t prioridad);
 void pcb_destruir(t_pcb* pcb);
 void pcb_cambiar_estado(t_pcb* pcb, psw nuevo_estado);
 const char* pcb_nombre_estado(psw estado);
+void pcb_cambiar_prioridad(t_pcb* pcb, uint32_t nueva_prioridad);
 
 void saludar(char* quien);
 t_config* iniciar_config(char* ruta);

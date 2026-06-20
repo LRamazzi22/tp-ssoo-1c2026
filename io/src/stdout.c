@@ -36,9 +36,8 @@ void iniciar_interfaz_stdout(int fd_kernel, t_log* logger, t_config* config) {
 
             ejecutar_operacion_stdout(texto, pid, logger);
 
-            t_paquete* paquete_fin = crear_paquete(IO_FINALIZADA);
-            enviar_paquete(paquete_fin, fd_kernel);
-            eliminar_paquete(paquete_fin);
+            int cod_fin = IO_FINALIZADA;
+            send(fd_kernel, &cod_fin, sizeof(int), 0);
 
             list_destroy_and_destroy_elements(paquete, free);
         } else {
