@@ -45,7 +45,9 @@ typedef enum{
     ESCRITURA_OK,
     INFO_SWAP,
     LEER_BLOQUE,
-    ESCRIBIR_BLOQUE
+    ESCRIBIR_BLOQUE,
+    SUSPENDER_PROCESO,
+    DESSUSPENDER_PROCESO
 } op_code;
 
 typedef enum{
