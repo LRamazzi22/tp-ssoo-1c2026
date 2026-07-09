@@ -8,25 +8,20 @@
 #include <commons/log.h>
 #include <utils/utils.h>
 #include <utils/protocol.h>
+#include <gestor_cpus.h>
 
 extern t_log* logger;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
 extern sem_t sem_ready;
-extern int cpu_socket_global;
 extern int quantum_global;
-extern t_pcb* pcb_en_ejecucion;
 extern sem_t sem_cpu_libre;
 extern bool desalojo_entre_colas;
 extern int colas_cmn;
+extern pthread_mutex_t mutex_planificacion;   // pausa la planificación durante la compactación
 char algoritmo[6];
 
 t_algoritmo_cola algoritmos_por_cola[MAX_COLAS_CMN];
-
-typedef struct {
-    uint32_t pid;
-    int socket_cpu;
-} t_args_quantum;
 
 void parsear_queues_algorithms(const char* raw) {
     if (raw == NULL) return;
@@ -57,57 +52,52 @@ void iniciar_planificacion_corto_plazo(char* algoritmo_elegido) {
     pthread_detach(hilo_pcp);
 }
 
+/* ── Quantum (RR) ─────────────────────────────────────────────────── */
+/* El cronómetro resuelve la CPU por PID al vencer: si el Proceso ya no
+   está ejecutando (terminó, se bloqueó o fue desalojado antes), no
+   interrumpe a nadie. Así evitamos interrumpir a otra CPU/Proceso que
+   haya reutilizado ese socket. */
 void* hilo_cronometro_quantum(void* args) {
-    t_args_quantum* argumentos = (t_args_quantum*) args;
-    uint32_t pid_a_interrumpir = argumentos->pid;
-    int socket_cpu = argumentos->socket_cpu;
-    free(argumentos);
+    uint32_t pid = *(uint32_t*) args;
+    free(args);
 
     usleep(quantum_global * 1000);
 
-    t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
-    agregar_int_a_paquete(paquete_interrupcion, pid_a_interrumpir);
-    enviar_paquete(paquete_interrupcion, socket_cpu);
-    eliminar_paquete(paquete_interrupcion);
-
-    log_info(logger, "Interrupción de fin de quantum enviada al PID %u", pid_a_interrumpir);
-
+    t_cpu* cpu = gestor_cpus_buscar_por_pid(pid);
+    if (cpu != NULL) {
+        t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
+        agregar_int_a_paquete(paquete_interrupcion, (int)pid);
+        enviar_paquete(paquete_interrupcion, cpu->socket);
+        eliminar_paquete(paquete_interrupcion);
+        log_info(logger, "Interrupción de fin de quantum enviada al PID %u", pid);
+    }
     return NULL;
 }
 
 static void lanzar_quantum(uint32_t pid) {
-    t_args_quantum* args = malloc(sizeof(t_args_quantum));
-    args->pid = pid;
-    args->socket_cpu = cpu_socket_global;
+    uint32_t* arg = malloc(sizeof(uint32_t));
+    *arg = pid;
 
     pthread_t hilo_quantum;
-    pthread_create(&hilo_quantum, NULL, hilo_cronometro_quantum, args);
+    pthread_create(&hilo_quantum, NULL, hilo_cronometro_quantum, arg);
     pthread_detach(hilo_quantum);
 }
 
-/* CMN: recorre las colas de prioridad 0 (mas prioritaria) a N-1
-   y saca el primer proceso de la primera cola no vacia.
-   Aplica FIFO o RR segun QUEUES_ALGORITHMS. */
+/* ── Selección de Proceso según algoritmo ─────────────────────────── */
+/* CMN: recorre las colas de prioridad 0 (más prioritaria) a N-1 y saca el
+   primer Proceso de la primera cola no vacía (FIFO/RR dentro de la cola). */
 t_pcb* algoritmo_colas_multinivel() {
     if (list_is_empty(cola_ready)) return NULL;
 
     for (uint32_t prio = 0; prio < (uint32_t)colas_cmn; prio++) {
-        // Buscar el primer proceso con esta prioridad (FIFO dentro de la cola)
         for (int i = 0; i < list_size(cola_ready); i++) {
             t_pcb* cand = list_get(cola_ready, i);
             if (cand != NULL && cand->prioridad_actual == prio) {
-                list_remove(cola_ready, i);
-
-                if (algoritmos_por_cola[prio] == ALG_RR) {
-                    lanzar_quantum(cand->pid);
-                }
-
-                return cand;
+                return list_remove(cola_ready, i);
             }
         }
     }
-
-    // Si ningun proceso tiene prioridad valida (0..colas_cmn-1), tomamos el primero
+    /* Ningún Proceso con prioridad válida (0..colas_cmn-1): tomamos el primero */
     return list_remove(cola_ready, 0);
 }
 
@@ -118,71 +108,110 @@ t_pcb* algoritmo_fifo() {
     return list_remove(cola_ready, 0);
 }
 
+/* RR usa la misma selección que FIFO; el quantum se lanza en el despacho,
+   una vez que sabemos a qué CPU va el Proceso. */
 t_pcb* algoritmo_round_robin() {
-    t_pcb* pcb = algoritmo_fifo();
-    if (pcb != NULL) {
-        lanzar_quantum(pcb->pid);
+    return algoritmo_fifo();
+}
+
+/* ¿El Proceso elegido corre con quantum? RR siempre; CMN sólo si la cola de
+   su prioridad está configurada como RR. */
+static bool proceso_usa_quantum(t_pcb* pcb) {
+    if (strcmp(algoritmo, "RR") == 0) return true;
+    if (strcmp(algoritmo, "CMN") == 0) {
+        uint32_t prio = pcb->prioridad_actual;
+        if (prio < (uint32_t)colas_cmn && algoritmos_por_cola[prio] == ALG_RR)
+            return true;
     }
-    return pcb;
+    return false;
+}
+
+/* ── Desalojo por cola más prioritaria (CMN) ──────────────────────── */
+/* Lo llaman tanto encolar_ready (largo plazo) como la herencia de
+   prioridades (mutex). Si hay una CPU libre no desaloja: el Proceso recién
+   llegado se despachará en la CPU libre. Si están todas ocupadas, desaloja
+   a la que corre el Proceso menos prioritario, siempre que sea menos
+   prioritario que el recién llegado. */
+void evaluar_desalojo_por_prioridad(t_pcb* recien_llegado) {
+    if (recien_llegado == NULL) return;
+    if (strcmp(algoritmo, "CMN") != 0 || !desalojo_entre_colas) return;
+    if (gestor_cpus_hay_libre()) return;
+
+    t_cpu* victima = gestor_cpus_menos_prioritaria();
+    if (victima != NULL && victima->pcb_ejecutando != NULL &&
+        recien_llegado->prioridad_actual < victima->pcb_ejecutando->prioridad_actual) {
+
+        t_paquete* interrupcion = crear_paquete(INTERRUPCION_REQUEST);
+        agregar_int_a_paquete(interrupcion, (int)victima->pcb_ejecutando->pid);
+        enviar_paquete(interrupcion, victima->socket);
+        eliminar_paquete(interrupcion);
+
+        log_info(logger, "## (%u) Prioridad: %u - Desalojado por cola más prioritaria por el proceso %u con prioridad %u",
+            victima->pcb_ejecutando->pid, victima->pcb_ejecutando->prioridad_actual,
+            recien_llegado->pid, recien_llegado->prioridad_actual);
+    }
 }
 
 void notificar_cambio_prioridad(t_pcb* pcb) {
     if (pcb == NULL || pcb->estado != READY) return;
-    if (strcmp(algoritmo, "CMN") != 0) return;
-
-    if (desalojo_entre_colas && pcb_en_ejecucion != NULL
-            && pcb->prioridad_actual < pcb_en_ejecucion->prioridad_actual) {
-        if (cpu_socket_global != -1) {
-            t_paquete* interrupcion = crear_paquete(INTERRUPCION_REQUEST);
-            agregar_int_a_paquete(interrupcion, pcb_en_ejecucion->pid);
-            enviar_paquete(interrupcion, cpu_socket_global);
-            eliminar_paquete(interrupcion);
-            log_info(logger, "## (%u) Prioridad: %u - Desalojado por cola más prioritaria por el proceso %u con prioridad %u",
-                pcb_en_ejecucion->pid, pcb_en_ejecucion->prioridad_actual,
-                pcb->pid, pcb->prioridad_actual);
-        }
-    }
+    evaluar_desalojo_por_prioridad(pcb);
 }
 
+/* ── Hilo planificador de corto plazo ─────────────────────────────── */
 void* hilo_planificador_corto_plazo(void* _unused) {
-    while(1) {
-        sem_wait(&sem_cpu_libre);
-        sem_wait(&sem_ready);
+    (void)_unused;
+    while (1) {
+        sem_wait(&sem_cpu_libre);   // esperar a que haya al menos una CPU libre
+        sem_wait(&sem_ready);       // esperar a que haya al menos un Proceso READY
+
+        /* Respetar la pausa de planificación durante una compactación. */
+        pthread_mutex_lock(&mutex_planificacion);
+
         pthread_mutex_lock(&mutex_ready);
-
-        t_pcb* pcb_a_ejecutar = NULL;
-
+        t_pcb* pcb = NULL;
         if (strcmp(algoritmo, "FIFO") == 0) {
-            pcb_a_ejecutar = algoritmo_fifo();
+            pcb = algoritmo_fifo();
         } else if (strcmp(algoritmo, "RR") == 0) {
-            pcb_a_ejecutar = algoritmo_round_robin();
+            pcb = algoritmo_round_robin();
         } else if (strcmp(algoritmo, "CMN") == 0) {
-            pcb_a_ejecutar = algoritmo_colas_multinivel();
+            pcb = algoritmo_colas_multinivel();
         } else {
             log_error(logger, "Algoritmo de planificacion no reconocido: %s", algoritmo);
         }
         pthread_mutex_unlock(&mutex_ready);
 
-        while(cpu_socket_global == -1) {
-            usleep(50000);
-        }
-
-        if (pcb_a_ejecutar == NULL) {
-            sem_post(&sem_cpu_libre);
-            sleep(1);
+        if (pcb == NULL) {
+            pthread_mutex_unlock(&mutex_planificacion);
+            sem_post(&sem_cpu_libre);   // devolvemos el turno de CPU que consumimos
             continue;
         }
 
-        pcb_a_ejecutar->estado = EXEC;
-        pcb_en_ejecucion = pcb_a_ejecutar;
+        t_cpu* cpu = gestor_cpus_asignar(pcb);
+        if (cpu == NULL) {
+            /* No debería ocurrir: teníamos turno de CPU. Puede pasar si una
+               CPU libre se desconectó en la ventana. Revertimos el Proceso. */
+            pthread_mutex_lock(&mutex_ready);
+            list_add_in_index(cola_ready, 0, pcb);
+            pthread_mutex_unlock(&mutex_ready);
+            pthread_mutex_unlock(&mutex_planificacion);
+            sem_post(&sem_ready);
+            usleep(10000);
+            continue;
+        }
 
-        log_info(logger, "## (%u) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
+        pcb->estado = EXEC;
+        log_info(logger, "## (%u) Pasa del estado READY al estado EXEC", pcb->pid);
 
         t_paquete* paquete_cpu = crear_paquete(EJECUTAR_PROCESO);
-        agregar_int_a_paquete(paquete_cpu, pcb_a_ejecutar->pid);
-
-        enviar_paquete(paquete_cpu, cpu_socket_global);
+        agregar_int_a_paquete(paquete_cpu, (int)pcb->pid);
+        enviar_paquete(paquete_cpu, cpu->socket);
         eliminar_paquete(paquete_cpu);
+
+        if (proceso_usa_quantum(pcb)) {
+            lanzar_quantum(pcb->pid);
+        }
+
+        pthread_mutex_unlock(&mutex_planificacion);
     }
     return NULL;
 }

@@ -13,22 +13,27 @@
 #include <planificador_corto_plazo.h>
 #include <syscall_handler.h>
 #include <gestor_procesos.h>
+#include <gestor_cpus.h>
 #include <utils/utils.h>
 #include <errno.h>
 #include <stdbool.h>
 
 t_log* logger;
 int fd_kernel_memory;
-int cpu_socket_global = -1;
 int quantum_global = 0;
 bool desalojo_entre_colas = false;
 int colas_cmn = 1;
-t_pcb* pcb_en_ejecucion = NULL;
 pthread_mutex_t mutex_km_write = PTHREAD_MUTEX_INITIALIZER;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
 extern sem_t sem_ready;
 sem_t sem_cpu_libre;
+
+/* Pausa la planificación de corto plazo mientras se compacta la memoria.
+   compactando indica que las interrupciones que devuelven las CPUs son por
+   compactación (los Procesos van al frente de READY). */
+pthread_mutex_t mutex_planificacion = PTHREAD_MUTEX_INITIALIZER;
+volatile bool compactando = false;
 
 static void parsear_syscall_buffer(void* buffer, int tamanio_buffer,
                                    uint32_t* pid, int* motivo,
@@ -86,18 +91,29 @@ void* atender_cliente(void* arg) {
     switch (tipo) {
         case MODULO_CPU: {
             log_info(logger, "## CPU %s Conectada", identificador);
-            cpu_socket_global = client_fd;
+            t_cpu* cpu = gestor_cpus_registrar(client_fd, identificador);
 
             while (1) {
                 int cod_op = recibir_operacion(client_fd);
                 if (cod_op == -1) {
                     log_info(logger, "CPU %s desconectada", identificador);
+                    /* Si estaba ejecutando un Proceso, lo devolvemos a READY. */
+                    t_pcb* huerfano = gestor_cpus_eliminar(client_fd);
+                    if (huerfano != NULL) {
+                        log_warning(logger, "CPU %s se desconectó ejecutando PID %u, se reencola",
+                                    identificador, huerfano->pid);
+                        encolar_ready(huerfano);
+                    }
                     break;
                 }
                 if (cod_op == DEVOLVER_PROCESO) {
                     int tamanio_buffer = 0;
                     void* buffer = recibir_buffer(&tamanio_buffer, client_fd);
-                    if (buffer == NULL) break;
+                    if (buffer == NULL) {
+                        t_pcb* huerfano = gestor_cpus_eliminar(client_fd);
+                        if (huerfano != NULL) encolar_ready(huerfano);
+                        break;
+                    }
 
                     uint32_t pid = 0;
                     int motivo = 0;
@@ -109,6 +125,9 @@ void* atender_cliente(void* arg) {
                                            &pid, &motivo, &nombre, &arg1_str, &arg2_str);
                     free(buffer);
 
+                    /* Proceso que esta CPU tenía en ejecución. */
+                    t_pcb* pcb_ejec = cpu->pcb_ejecutando;
+
                     log_debug(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
 
                     if (motivo == EXIT) {
@@ -116,9 +135,8 @@ void* atender_cliente(void* arg) {
                         (void)res;
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
                         gestor_procesos_eliminar(pid);
-                        pcb_destruir(pcb_en_ejecucion);
-                        pcb_en_ejecucion = NULL;
-                        sem_post(&sem_cpu_libre);
+                        pcb_destruir(pcb_ejec);
+                        gestor_cpus_liberar(cpu);
                     }
                     else if (motivo == SEG_FAULT) {
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de SEG_FAULT", pid);
@@ -131,50 +149,50 @@ void* atender_cliente(void* arg) {
                         pthread_mutex_unlock(&mutex_km_write);
 
                         gestor_procesos_eliminar(pid);
-                        pcb_destruir(pcb_en_ejecucion);
-                        pcb_en_ejecucion = NULL;
-                        sem_post(&sem_cpu_libre);
+                        pcb_destruir(pcb_ejec);
+                        gestor_cpus_liberar(cpu);
                     }
                     else if (motivo == MOTIVO_FIN_QUANTUM) {
                         log_info(logger, "## (%u) - Desalojado por fin de quantum", pid);
-                        encolar_ready(pcb_en_ejecucion);
-                        pcb_en_ejecucion = NULL;
-                        sem_post(&sem_cpu_libre);
+                        encolar_ready(pcb_ejec);
+                        gestor_cpus_liberar(cpu);
                     }
                     else if (motivo == INTERRUPCION) {
-                        log_info(logger, "## (%u) - Desalojado por interrupción", pid);
-                        encolar_ready(pcb_en_ejecucion);
-                        pcb_en_ejecucion = NULL;
-                        sem_post(&sem_cpu_libre);
+                        /* Puede ser desalojo por prioridad o por compactación.
+                           Durante una compactación los desalojados van al frente. */
+                        if (compactando) {
+                            log_info(logger, "## (%u) - Desalojado por compactación", pid);
+                            encolar_ready_al_frente(pcb_ejec);
+                        } else {
+                            log_info(logger, "## (%u) - Desalojado por interrupción", pid);
+                            encolar_ready(pcb_ejec);
+                        }
+                        gestor_cpus_liberar(cpu);
                     }
                     else if (motivo == SYSCALL_REQUEST_CODE) {
                         t_resultado_syscall res = syscall_handler_procesar(pid, nombre, arg1_str, arg2_str);
 
                         switch (res) {
                             case SYSCALL_RESULTADO_CONTINUAR:
-                                // El proceso sigue ejecutando, reenviarlo a la CPU
-                                encolar_ready(pcb_en_ejecucion);
-                                pcb_en_ejecucion = NULL;
-                                sem_post(&sem_cpu_libre);
+                                // El proceso sigue ejecutando, vuelve a READY
+                                encolar_ready(pcb_ejec);
+                                gestor_cpus_liberar(cpu);
                                 break;
                             case SYSCALL_RESULTADO_BLOQUEAR:
                                 // El proceso fue bloqueado por la syscall
-                                pcb_en_ejecucion = NULL;
-                                sem_post(&sem_cpu_libre);
+                                gestor_cpus_liberar(cpu);
                                 break;
                             case SYSCALL_RESULTADO_FINALIZAR:
                                 log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
                                 gestor_procesos_eliminar(pid);
-                                pcb_destruir(pcb_en_ejecucion);
-                                pcb_en_ejecucion = NULL;
-                                sem_post(&sem_cpu_libre);
+                                pcb_destruir(pcb_ejec);
+                                gestor_cpus_liberar(cpu);
                                 break;
                         }
                     }
                     else {
                         log_warning(logger, "## (%u) Motivo de devolución desconocido: %d", pid, motivo);
-                        pcb_en_ejecucion = NULL;
-                        sem_post(&sem_cpu_libre);
+                        gestor_cpus_liberar(cpu);
                     }
 
                     free(nombre);
@@ -247,7 +265,8 @@ int main(int argc, char* argv[]) {
 
     log_info(logger, "## Conectado a Kernel Memory");
 
-    sem_init(&sem_cpu_libre, 0, 1);
+    sem_init(&sem_cpu_libre, 0, 0);   // arranca en 0: cada CPU que conecta suma un turno
+    gestor_cpus_inicializar();
     iniciar_planificacion_largo_plazo();
     iniciar_planificacion_corto_plazo(algoritmo_planificador);
 

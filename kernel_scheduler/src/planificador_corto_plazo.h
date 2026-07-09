@@ -22,5 +22,6 @@ t_pcb* algoritmo_fifo(void);
 t_pcb* algoritmo_round_robin(void);
 t_pcb* algoritmo_colas_multinivel(void);
 void notificar_cambio_prioridad(t_pcb* pcb);
+void evaluar_desalojo_por_prioridad(t_pcb* recien_llegado);
 
 #endif

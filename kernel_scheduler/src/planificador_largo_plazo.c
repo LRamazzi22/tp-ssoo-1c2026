@@ -11,6 +11,7 @@
 #include <commons/log.h>
 
 #include <planificador_largo_plazo.h>
+#include <planificador_corto_plazo.h>
 #include <gestor_procesos.h>
 #include <utils/utils.h>
 #include <utils/protocol.h>
@@ -138,24 +139,20 @@ void encolar_ready(t_pcb* pcb) {
     pcb_cambiar_estado(pcb, READY);
     sem_post(&sem_ready);
 
-    extern t_pcb* pcb_en_ejecucion;
-    extern int cpu_socket_global;
-    extern char algoritmo[];
-    extern bool desalojo_entre_colas;
+    // En CMN con desalojo entre colas: evaluar si este Proceso debe desalojar
+    // a alguna CPU que esté ejecutando un Proceso menos prioritario.
+    evaluar_desalojo_por_prioridad(pcb);
+}
 
-    // En CMN con desalojo: si el proceso nuevo tiene mayor prioridad (menor numero)
-    // que el que esta ejecutando, interrumpir
-    if (strcmp(algoritmo, "CMN") == 0 && desalojo_entre_colas) {
-        if (pcb_en_ejecucion != NULL && pcb->prioridad_actual < pcb_en_ejecucion->prioridad_actual) {
-            if (cpu_socket_global != -1) {
-                t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_REQUEST);
-                agregar_int_a_paquete(paquete_interrupcion, pcb_en_ejecucion->pid);
-                enviar_paquete(paquete_interrupcion, cpu_socket_global);
-                eliminar_paquete(paquete_interrupcion);
-                log_info(logger, "## (%u) Prioridad: %u - Desalojado por cola más prioritaria por el proceso %u con prioridad %u",
-                    pcb_en_ejecucion->pid, pcb_en_ejecucion->prioridad_actual,
-                    pcb->pid, pcb->prioridad_actual);
-            }
-        }
-    }
+/* Reencola al principio de READY. Se usa para los Procesos desalojados por
+   una compactación, que la consigna indica deben quedar al frente de la cola. */
+void encolar_ready_al_frente(t_pcb* pcb) {
+    if (pcb == NULL) return;
+
+    pthread_mutex_lock(&mutex_ready);
+    list_add_in_index(cola_ready, 0, pcb);
+    pthread_mutex_unlock(&mutex_ready);
+
+    pcb_cambiar_estado(pcb, READY);
+    sem_post(&sem_ready);
 }

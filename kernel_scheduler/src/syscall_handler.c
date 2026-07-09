@@ -2,11 +2,13 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdbool.h>
 #include <pthread.h>
 #include <commons/log.h>
 #include <utils/utils.h>
 
 #include <gestor_procesos.h>
+#include <gestor_cpus.h>
 #include <mutex_manager.h>
 #include <IoManager.h>
 #include <planificador_largo_plazo.h>
@@ -14,8 +16,8 @@
 extern t_log* logger;
 extern int fd_kernel_memory;
 extern pthread_mutex_t mutex_km_write;
-extern int cpu_socket_global;
-extern t_pcb* pcb_en_ejecucion;
+extern pthread_mutex_t mutex_planificacion;
+extern volatile bool compactando;
 
 /* Helper: consume un mensaje async inesperado de KM durante una lectura sincrónica.
    Retorna el próximo cod_op que no sea async. */
@@ -166,8 +168,22 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
 
             log_info(logger, "## Inicio de compactación");
 
-            /* Con 1 CPU, la CPU ya está libre (acaba de devolver este proceso).
-               Enviamos CONFIRMAR_DESALOJO directamente. */
+            /* Pausar la planificación: no se despacha ningún Proceso nuevo
+               hasta que KM confirme el fin de la compactación. */
+            pthread_mutex_lock(&mutex_planificacion);
+            compactando = true;
+
+            /* Desalojar todas las CPUs ocupadas salvo la que hizo el MEM_ALLOC
+               (que ya devolvió su Proceso y sigue "ocupada" con él hasta que
+               termine esta syscall). Esperamos a que todas queden libres. */
+            int caller_socket = -1;
+            t_cpu* caller = gestor_cpus_buscar_por_pid(pid);
+            if (caller != NULL) caller_socket = caller->socket;
+
+            gestor_cpus_desalojar_todas(caller_socket);
+            gestor_cpus_esperar_todas_libres(caller_socket);
+
+            /* Todas las CPUs desalojadas: confirmamos a KM que puede compactar. */
             t_paquete* conf = crear_paquete(CONFIRMAR_DESALOJO);
             agregar_int_a_paquete(conf, 1);
             enviar_paquete(conf, fd_kernel_memory);
@@ -180,6 +196,10 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
                 if (params_fin) list_destroy_and_destroy_elements(params_fin, free);
                 log_info(logger, "## Fin de compactación");
             }
+
+            /* Reanudar la planificación. */
+            compactando = false;
+            pthread_mutex_unlock(&mutex_planificacion);
 
             /* Ahora viene RESULTADO_CREAR_SEGMENTO */
             cod_resp = leer_operacion_km_skip_async();
