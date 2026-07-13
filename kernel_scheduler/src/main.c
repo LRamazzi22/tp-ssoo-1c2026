@@ -11,6 +11,7 @@
 #include <utils/protocol.h>
 #include <planificador_largo_plazo.h>
 #include <planificador_corto_plazo.h>
+#include <planificador_mediano_plazo.h>
 #include <syscall_handler.h>
 #include <gestor_procesos.h>
 #include <gestor_cpus.h>
@@ -134,8 +135,10 @@ void* atender_cliente(void* arg) {
                         t_resultado_syscall res = syscall_handler_procesar(pid, "EXIT", NULL, NULL);
                         (void)res;
                         log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
+                        mediano_plazo_lock_estados();
                         gestor_procesos_eliminar(pid);
                         pcb_destruir(pcb_ejec);
+                        mediano_plazo_unlock_estados();
                         gestor_cpus_liberar(cpu);
                     }
                     else if (motivo == SEG_FAULT) {
@@ -148,8 +151,10 @@ void* atender_cliente(void* arg) {
                         eliminar_paquete(pkt);
                         pthread_mutex_unlock(&mutex_km_write);
 
+                        mediano_plazo_lock_estados();
                         gestor_procesos_eliminar(pid);
                         pcb_destruir(pcb_ejec);
+                        mediano_plazo_unlock_estados();
                         gestor_cpus_liberar(cpu);
                     }
                     else if (motivo == MOTIVO_FIN_QUANTUM) {
@@ -184,8 +189,10 @@ void* atender_cliente(void* arg) {
                                 break;
                             case SYSCALL_RESULTADO_FINALIZAR:
                                 log_info(logger, "## (%u) finalizó su ejecución con motivo de EXIT", pid);
+                                mediano_plazo_lock_estados();
                                 gestor_procesos_eliminar(pid);
                                 pcb_destruir(pcb_ejec);
+                                mediano_plazo_unlock_estados();
                                 gestor_cpus_liberar(cpu);
                                 break;
                         }
@@ -265,10 +272,13 @@ int main(int argc, char* argv[]) {
 
     log_info(logger, "## Conectado a Kernel Memory");
 
+    int suspension_timeout = config_get_int_value(config, "SUSPENSION_TIMEOUT");
+
     sem_init(&sem_cpu_libre, 0, 0);   // arranca en 0: cada CPU que conecta suma un turno
     gestor_cpus_inicializar();
     iniciar_planificacion_largo_plazo();
     iniciar_planificacion_corto_plazo(algoritmo_planificador);
+    iniciar_planificacion_mediano_plazo(suspension_timeout);
 
     // Crear proceso inicial (PID 0, prioridad 0)
     crear_proceso_nuevo(argv[2], 0);

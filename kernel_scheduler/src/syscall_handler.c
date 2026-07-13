@@ -12,6 +12,7 @@
 #include <mutex_manager.h>
 #include <IoManager.h>
 #include <planificador_largo_plazo.h>
+#include <planificador_mediano_plazo.h>
 
 extern t_log* logger;
 extern int fd_kernel_memory;
@@ -21,14 +22,16 @@ extern volatile bool compactando;
 
 /* Helper: consume un mensaje async inesperado de KM durante una lectura sincrónica.
    Retorna el próximo cod_op que no sea async. */
-static int leer_operacion_km_skip_async(void) {
+int leer_operacion_km_skip_async(void) {
     while (1) {
         int cod = recibir_operacion(fd_kernel_memory);
         if (cod == NUEVA_MEMORIA_DISPONIBLE) {
             int tam = 0;
             void* buf = recibir_buffer(&tam, fd_kernel_memory);
-            log_info(logger, "KM: nueva memoria disponible (ignorada por ahora)");
+            log_info(logger, "## Kernel Memory notificó nueva memoria disponible");
             free(buf);
+            /* Disparar intento de des-suspensión de Procesos en SUSP.READY. */
+            mediano_plazo_notificar_memoria_disponible();
             continue;
         }
         if (cod == MEMORIA_CORRUPTA) {
@@ -90,6 +93,7 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
 
         pcb_cambiar_estado(pcb, BLOCK);
         io_manager_encolar_bloqueado("STDOUT", pcb, 0, 0, texto_leido);
+        mediano_plazo_al_bloquear(pcb);
         free(texto_leido);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
@@ -100,6 +104,7 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
 
         pcb_cambiar_estado(pcb, BLOCK);
         io_manager_encolar_bloqueado("STDIN", pcb, tamanio, dir_fisica, NULL);
+        mediano_plazo_al_bloquear(pcb);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
 
@@ -107,6 +112,7 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         int tiempo_ms = parametro1 ? atoi(parametro1) : 0;
         pcb_cambiar_estado(pcb, BLOCK);
         io_manager_encolar_bloqueado("SLEEP", pcb, tiempo_ms, 0, NULL);
+        mediano_plazo_al_bloquear(pcb);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }
 
@@ -201,6 +207,9 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
             compactando = false;
             pthread_mutex_unlock(&mutex_planificacion);
 
+            /* La compactación consolidó la memoria: reintentar des-suspensiones. */
+            mediano_plazo_notificar_memoria_disponible();
+
             /* Ahora viene RESULTADO_CREAR_SEGMENTO */
             cod_resp = leer_operacion_km_skip_async();
         }
@@ -237,6 +246,8 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         eliminar_paquete(pkt);
         pthread_mutex_unlock(&mutex_km_write);
 
+        /* Se liberó memoria: puede haber lugar para des-suspender Procesos. */
+        mediano_plazo_notificar_memoria_disponible();
         return SYSCALL_RESULTADO_CONTINUAR;
     }
 

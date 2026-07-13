@@ -17,6 +17,8 @@ t_pcb* pcb_crear(uint32_t pid, uint32_t prioridad) {
     pcb->quantum_restante = 0xFFFFFFFF;
     pcb->tiempo_creacion = time(NULL);
     pcb->tiempo_entrada_block = 0;
+    pcb->episodio_block = 0;
+    pcb->tiempo_suspension = 0;
     pcb->mutexes_tomados = list_create();
 
     return pcb;
@@ -51,6 +53,7 @@ void pcb_cambiar_estado(t_pcb* pcb, psw nuevo_estado) {
 
     if (nuevo_estado == BLOCK) {
         pcb->tiempo_entrada_block = time(NULL);
+        pcb->episodio_block++;   // invalida cualquier timer de suspensión de un BLOCK anterior
     }
 }
 

@@ -12,6 +12,7 @@
 
 #include <planificador_largo_plazo.h>
 #include <planificador_corto_plazo.h>
+#include <planificador_mediano_plazo.h>
 #include <gestor_procesos.h>
 #include <utils/utils.h>
 #include <utils/protocol.h>
@@ -72,8 +73,10 @@ static void finalizar_proceso(t_pcb* pcb, const char* motivo) {
     if (!pcb) return;
     pcb_cambiar_estado(pcb, EXIT_PROCESS);
     log_info(logger, "## (%u) finalizó su ejecución con motivo de %s", pcb->pid, motivo);
+    mediano_plazo_lock_estados();
     gestor_procesos_eliminar(pcb->pid);
     pcb_destruir(pcb);
+    mediano_plazo_unlock_estados();
 }
 
 static void finalizar_todos_los_procesos() {

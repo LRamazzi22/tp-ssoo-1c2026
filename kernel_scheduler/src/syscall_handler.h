@@ -14,4 +14,9 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
                                              const char* parametro1,
                                              const char* parametro2);
 
+/* Lee un cod_op de Kernel Memory salteando mensajes asincrónicos
+   (NUEVA_MEMORIA_DISPONIBLE dispara des-suspensión; MEMORIA_CORRUPTA = BSOD).
+   El llamador debe tener tomado mutex_km_write. */
+int leer_operacion_km_skip_async(void);
+
 #endif

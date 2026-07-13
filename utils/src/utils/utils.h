@@ -126,6 +126,8 @@ typedef struct {
     t_list* mutexes_tomados;           // Lista de nombres de mutex
     time_t tiempo_creacion;            // Para FIFO
     time_t tiempo_entrada_block;       // Para SUSPENSION_TIMEOUT
+    uint32_t episodio_block;           // Se incrementa en cada entrada a BLOCK (invalida timers viejos)
+    time_t tiempo_suspension;          // Momento en que se suspendió (para desempate en des-suspensión)
     int motivo_devolucion;             // EXIT_PROC, INTERRUPCION, etc
 } t_pcb;
 

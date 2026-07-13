@@ -11,6 +11,7 @@
 #include <utils/protocol.h>
 #include <utils/utils.h>
 #include <gestor_procesos.h>
+#include <planificador_mediano_plazo.h>
 
 extern t_log* logger;
 extern t_list* cola_ready;
@@ -128,6 +129,17 @@ static void mover_a_ready(t_pcb* pcb) {
     list_add(cola_ready, pcb);
     pthread_mutex_unlock(&mutex_ready);
     sem_post(&sem_ready);
+}
+
+/* Fin de IO: si el Proceso se suspendió mientras esperaba, pasa a SUSP.READY;
+   si no, vuelve a READY. */
+static void finalizar_bloqueo_io(t_pcb* pcb, uint32_t pid) {
+    if (mediano_plazo_fin_bloqueo(pcb)) {
+        log_info(logger, "## (%u) finalizó IO y pasa a SUSP. READY", pid);
+    } else {
+        log_info(logger, "## (%u) finalizó IO y pasa a READY", pid);
+        mover_a_ready(pcb);
+    }
 }
 
 void io_manager_encolar_bloqueado(char* tipo, t_pcb* pcb, int parametro_extra,uint32_t dir_fisica, char* parametro_str) {
@@ -270,16 +282,14 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
 
                 t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
                 if (pcb != NULL) {
-                    log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
-                    mover_a_ready(pcb);
+                    finalizar_bloqueo_io(pcb, pid_finalizado);
                 }
             }
         } else {
-            // SÓLO STDOUT y SLEEP pasan a READY inmediatamente acá
+            // SÓLO STDOUT y SLEEP pasan a READY o SUSP.READY acá
             t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
             if (pcb != NULL) {
-                log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
-                mover_a_ready(pcb);
+                finalizar_bloqueo_io(pcb, pid_finalizado);
             }
         }
         

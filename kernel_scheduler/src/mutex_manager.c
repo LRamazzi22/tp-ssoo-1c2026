@@ -6,6 +6,7 @@
 #include <semaphore.h>
 #include <planificador_largo_plazo.h>
 #include <planificador_corto_plazo.h>
+#include <planificador_mediano_plazo.h>
 #include <utils/utils.h>
 #include <utils/protocol.h>
 
@@ -86,6 +87,7 @@ void mutex_lock(const char* nombre, t_pcb* requester) {
 		list_add(mutex->procesosEnEspera, requester);
 		log_info(logger, "## (%u) - Solicitó syscall: MUTEX_LOCK (encolado en %s)", requester->pid, nombre);
 		pcb_cambiar_estado(requester, BLOCK);
+		mediano_plazo_al_bloquear(requester);
 	}
 	pthread_mutex_unlock(&mutex->lock);
 }
@@ -133,8 +135,11 @@ void mutex_unlock(const char* nombre, t_pcb* requester) {
 		pthread_mutex_unlock(&lista_mutex_lock);
 
 		log_info(logger, "## (%u) Toma el Mutex %s", siguiente->pid, nombre);
-		pcb_cambiar_estado(siguiente, READY);
-		encolar_ready(siguiente);
+		/* Si se suspendió mientras esperaba el mutex, pasa a SUSP.READY;
+		   si no, vuelve a READY. */
+		if (!mediano_plazo_fin_bloqueo(siguiente)) {
+			encolar_ready(siguiente);
+		}
 	} else {
 		mutex->propietario = NULL;
 		log_info(logger, "## (%u) Libera el Mutex %s", requester->pid, nombre);
