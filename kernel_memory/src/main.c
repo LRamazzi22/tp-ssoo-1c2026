@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <poll.h>
 #include <commons/log.h>
 #include <commons/config.h>
 #include <utils/sockets.h>
@@ -1127,9 +1128,24 @@ static void atender_memory_stick(int client_fd, const char* identificador) {
         pthread_mutex_unlock(&mutex_ks_write);
     }
 
-    /* Mantener conexión abierta; detectar desconexión */
-    char buf;
-    while (recv(client_fd, &buf, 1, 0) > 0);
+    /* Mantener conexión abierta; detectar desconexión SIN consumir bytes del
+       socket. Ese socket lo usan stick_leer_raw/stick_escribir_raw para las
+       operaciones de I/O: si acá hiciéramos recv() competiríamos por los datos
+       de sus respuestas y corromperíamos el stream. Con poll() y events=0 sólo
+       esperamos POLLHUP/POLLERR (siempre reportados en revents), es decir el
+       cierre de la conexión, sin tocar los datos. */
+    struct pollfd pfd;
+    pfd.fd = client_fd;
+    pfd.events = 0;
+    while (1) {
+        pfd.revents = 0;
+        int r = poll(&pfd, 1, -1);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) break;
+    }
 
     /* Memory Stick desconectada = BSOD */
     log_error(logger, "Memory Stick desconectada - notificando BSOD a KS");
