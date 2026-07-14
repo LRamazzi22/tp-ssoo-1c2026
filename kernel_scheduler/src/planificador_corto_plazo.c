@@ -148,10 +148,8 @@ void* hilo_planificador_corto_plazo(void* _unused) {
             continue;
         }   
 
-        pcb_a_ejecutar->estado = EXEC;
+        pcb_cambiar_estado(pcb_a_ejecutar, EXEC);
         pcb_en_ejecucion = pcb_a_ejecutar;
-        
-        log_info(logger, "## (%u) Pasa del estado READY al estado EXEC", pcb_a_ejecutar->pid);
 
         // Le mandamos el PID a la CPU para que arranque a ejecutar
         t_paquete* paquete_cpu = crear_paquete(EJECUTAR_PROCESO);

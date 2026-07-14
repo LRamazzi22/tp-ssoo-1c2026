@@ -84,7 +84,7 @@ void mutex_lock(const char* nombre, t_pcb* requester) {
 		}
 
 		list_add(mutex->procesosEnEspera, requester);
-		log_info(logger, "## (%u) - Solicitó syscall: MUTEX_LOCK (encolado en %s)", requester->pid, nombre);
+		log_info(logger, "## (%u) - Solicitó syscall: MUTEX_LOCK", requester->pid);
 		pcb_cambiar_estado(requester, BLOCK);
 	}
 	pthread_mutex_unlock(&mutex->lock);

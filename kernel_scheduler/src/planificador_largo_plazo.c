@@ -37,30 +37,51 @@ void iniciar_planificacion_largo_plazo(){
     cola_ready = list_create();
     cola_block = list_create();
 
-    sem_init(&sem_ready, 0, 0);
+    sem_init(&sem_ready, 0, 0); 
     sem_init(&sem_new, 0, 0);
 
+    // Inicializamos el hilo que mueve los procesos de NEW a READY
     pthread_t hilo_new_to_ready;
     pthread_create(&hilo_new_to_ready, NULL, planificador_new_to_ready, NULL);
     pthread_detach(hilo_new_to_ready);
 
+    // Inicializamos el hilo que escucha notificaciones de Kernel Memory
     pthread_t hilo_km;
     pthread_create(&hilo_km, NULL, planificador_kernel_memory_listener, NULL);
     pthread_detach(hilo_km);
 }
 
 void* planificador_new_to_ready(void* _unused){
-    (void)_unused;
-    while (1) {
-        sem_wait(&sem_new);
+    (void)_unused; // Sino salta un warning
+    while (1) { 
+        sem_wait(&sem_new); // Esperamos a que creemos un proceso nuevo
         pthread_mutex_lock(&mutex_new);
-        t_pcb* pcb = list_is_empty(cola_new) ? NULL : list_remove(cola_new, 0);
+        t_pcb* pcb = list_is_empty(cola_new) ? NULL : list_remove(cola_new, 0); // Tomamos el PCB del primer proceso en NEW
         pthread_mutex_unlock(&mutex_new);
         if (pcb) {
-            encolar_ready(pcb);
+            encolar_ready(pcb); // Encolamos en READY el PBC tomado de
         }
     }
     return NULL;
+}
+
+void crear_proceso_nuevo(char* path_instrucciones, uint32_t pid, uint32_t prioridad){
+    t_pcb* nuevo_pcb = pcb_crear(pid, prioridad);
+    if (!nuevo_pcb) return;
+
+    log_info(logger, "## (%u) Se crea el proceso - Estado: NEW", nuevo_pcb->pid);
+
+    t_paquete* paquete = crear_paquete(REGISTRAR_PROCESO);
+    agregar_int_a_paquete(paquete, (int)pid);
+    agregar_a_paquete(paquete, path_instrucciones, strlen(path_instrucciones) + 1);
+    enviar_paquete(paquete, fd_kernel_memory);
+    eliminar_paquete(paquete);
+
+    pthread_mutex_lock(&mutex_new);
+    list_add(cola_new, nuevo_pcb);
+    pthread_mutex_unlock(&mutex_new);
+
+    sem_post(&sem_new);
 }
 
 static void finalizar_proceso(t_pcb* pcb, const char* motivo){
@@ -120,25 +141,6 @@ void* planificador_kernel_memory_listener(void* _unused){
         }
     }
     return NULL;
-}
-
-void crear_proceso_nuevo(char* path_instrucciones, uint32_t pid, uint32_t prioridad){
-    t_pcb* nuevo_pcb = pcb_crear(pid, prioridad);
-    if (!nuevo_pcb) return;
-
-    log_info(logger, "## (%u) Se crea el proceso - Estado: NEW", nuevo_pcb->pid);
-
-    t_paquete* paquete = crear_paquete(REGISTRAR_PROCESO);
-    agregar_int_a_paquete(paquete, (int)pid);
-    agregar_a_paquete(paquete, path_instrucciones, strlen(path_instrucciones) + 1);
-    enviar_paquete(paquete, fd_kernel_memory);
-    eliminar_paquete(paquete);
-
-    pthread_mutex_lock(&mutex_new);
-    list_add(cola_new, nuevo_pcb);
-    pthread_mutex_unlock(&mutex_new);
-
-    sem_post(&sem_new);
 }
 
 void encolar_ready(t_pcb* pcb) {
