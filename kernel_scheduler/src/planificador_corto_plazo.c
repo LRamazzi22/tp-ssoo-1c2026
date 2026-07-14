@@ -47,7 +47,7 @@ void* hilo_cronometro_quantum(void* args) {
     enviar_paquete(paquete_interrupcion, socket_cpu);
     eliminar_paquete(paquete_interrupcion);
 
-    log_info(logger, "Interrupción de fin de quantum enviada al PID %u", pid_a_interrumpir);
+    log_info(logger, "## (%u) - Desalojado por fin de quantum", pid_a_interrumpir);
 
     return NULL;
 }
