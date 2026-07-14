@@ -15,24 +15,20 @@
 #include <utils/utils.h>
 #include <utils/protocol.h>
 
-/* Logger y descriptor del socket con Kernel Memory (definidos en main.c) */
 extern t_log* logger;
 extern int fd_kernel_memory;
 extern t_pcb* pcb_en_ejecucion;
 
-/* Colas de procesos: NEW, READY y BLOCK */
 static t_list* cola_new;
 t_list* cola_ready;
 t_list* cola_block;
 
-/* Sincronización para acceso concurrente a las colas */
 static pthread_mutex_t mutex_new = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_block = PTHREAD_MUTEX_INITIALIZER;
 sem_t sem_ready;
 static sem_t sem_new;
 
-/* Sincronización para BSOD (corrupción de memoria) */
 static pthread_mutex_t mutex_bsod = PTHREAD_MUTEX_INITIALIZER;
 static bool bsod_flag = false;
 
