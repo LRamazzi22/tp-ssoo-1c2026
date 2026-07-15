@@ -109,13 +109,17 @@ static void* hilo_timer_suspension(void* arg) {
     if (suspender) {
         pcb->tiempo_suspension = time(NULL);
         pcb_cambiar_estado(pcb, SUSP_BLOCK);   // loguea BLOCK → SUSP_BLOCK
-    }
-    pthread_mutex_unlock(&mutex_transicion_block);
-
-    if (suspender) {
-        /* Mover los segmentos a SWAP (mecánica en KM). */
+        /* Volcar los segmentos a SWAP DENTRO del lock de transición. Es clave
+           que el cambio de estado y el volcado a SWAP sean atómicos respecto de
+           mediano_plazo_fin_bloqueo: si el fin de IO se intercalara entre ambos,
+           podría mandar el Proceso a SUSP.READY y des-suspenderlo (restaurando
+           su memoria) ANTES de que este hilo lo volcara a SWAP, dejándolo en
+           READY con la memoria en SWAP → segfault "segmento no existe".
+           Orden de locks: mutex_transicion_block → mutex_km_write (nunca al
+           revés; ningún otro camino toma km_write y luego transicion). */
         suspender_en_km(datos.pid);
     }
+    pthread_mutex_unlock(&mutex_transicion_block);
     return NULL;
 }
 
