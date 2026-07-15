@@ -11,7 +11,7 @@
 #include <utils/protocol.h>
 #include <utils/utils.h>
 #include <gestor_procesos.h>
-#include <planificador_mediano_plazo.h>
+#include <planificador_corto_plazo.h>
 
 extern t_log* logger;
 extern t_list* cola_ready;
@@ -129,17 +129,12 @@ static void mover_a_ready(t_pcb* pcb) {
     list_add(cola_ready, pcb);
     pthread_mutex_unlock(&mutex_ready);
     sem_post(&sem_ready);
-}
 
-/* Fin de IO: si el Proceso se suspendió mientras esperaba, pasa a SUSP.READY;
-   si no, vuelve a READY. */
-static void finalizar_bloqueo_io(t_pcb* pcb, uint32_t pid) {
-    if (mediano_plazo_fin_bloqueo(pcb)) {
-        log_info(logger, "## (%u) finalizó IO y pasa a SUSP. READY", pid);
-    } else {
-        log_info(logger, "## (%u) finalizó IO y pasa a READY", pid);
-        mover_a_ready(pcb);
-    }
+    /* Un proceso que vuelve de IO puede tener mayor prioridad que el que está
+       ejecutando: evaluar el desalojo por cola más prioritaria (CMN con
+       QUEUE_PREEMPTION). Sin esto, un proceso de prioridad alta que retorna de
+       IO espera al quantum del que corre en vez de desalojarlo. */
+    notificar_cambio_prioridad(pcb);
 }
 
 void io_manager_encolar_bloqueado(char* tipo, t_pcb* pcb, int parametro_extra,uint32_t dir_fisica, char* parametro_str) {
@@ -282,14 +277,16 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
 
                 t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
                 if (pcb != NULL) {
-                    finalizar_bloqueo_io(pcb, pid_finalizado);
+                    log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
+                    mover_a_ready(pcb);
                 }
             }
         } else {
-            // SÓLO STDOUT y SLEEP pasan a READY o SUSP.READY acá
+            // SÓLO STDOUT y SLEEP pasan a READY inmediatamente acá
             t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
             if (pcb != NULL) {
-                finalizar_bloqueo_io(pcb, pid_finalizado);
+                log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
+                mover_a_ready(pcb);
             }
         }
         
