@@ -120,9 +120,8 @@ void notificar_cambio_prioridad(t_pcb* pcb) {
 
 void* hilo_planificador_corto_plazo(void* _unused) {
     while(1) {
-        sem_wait(&sem_cpu_libre);
-        /* Esperar a que haya un PCB en READY */
-        sem_wait(&sem_ready);
+        sem_wait(&sem_cpu_libre); 
+        sem_wait(&sem_ready); // Esperamos a que haya un proceso en READY
         pthread_mutex_lock(&mutex_ready);
 
         t_pcb* pcb_a_ejecutar = NULL;
