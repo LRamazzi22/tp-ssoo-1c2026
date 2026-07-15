@@ -12,6 +12,7 @@
 #include <utils/utils.h>
 #include <gestor_procesos.h>
 #include <planificador_corto_plazo.h>
+#include <planificador_mediano_plazo.h>
 
 extern t_log* logger;
 extern t_list* cola_ready;
@@ -137,6 +138,20 @@ static void mover_a_ready(t_pcb* pcb) {
     notificar_cambio_prioridad(pcb);
 }
 
+/* Fin de bloqueo por IO: si el Proceso se suspendió mientras esperaba, pasa a
+   SUSP.READY (y se des-suspenderá restaurando su memoria de SWAP antes de
+   volver a ejecutar); si no, vuelve a READY normal. Es CRÍTICO pasar por acá y
+   no llamar a mover_a_ready() directo: si no, un Proceso suspendido volvería a
+   READY con su memoria en SWAP → segfault "segmento no existe". */
+static void finalizar_bloqueo_io(t_pcb* pcb, uint32_t pid) {
+    if (mediano_plazo_fin_bloqueo(pcb)) {
+        log_info(logger, "## (%u) finalizó IO y pasa a SUSP. READY", pid);
+    } else {
+        log_info(logger, "## (%u) finalizó IO y pasa a READY", pid);
+        mover_a_ready(pcb);
+    }
+}
+
 void io_manager_encolar_bloqueado(char* tipo, t_pcb* pcb, int parametro_extra,uint32_t dir_fisica, char* parametro_str) {
     t_grupo_io* grupo = buscar_o_crear_grupo(tipo);
 
@@ -244,8 +259,11 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
             pid_finalizado = iface->pid_asignado;
             dir_fisica_guardada = iface->dir_fisica; // Rescatamos los datos
             tamanio_guardado = iface->tamanio;       // Rescatamos los datos
-            iface->ocupada = false;
-            iface->pid_asignado = 0;
+            // OJO: NO liberamos la interfaz acá. Si la marcáramos libre antes de
+            // leer el texto del STDIN (recibir_paquete, más abajo) y escribirlo en
+            // KM, el hilo del syscall_handler podría tomarla con buscar_interfaz_libre
+            // y mandar otra petición por el MISMO socket → se desincroniza el framing
+            // y se cruzan pid/dir entre peticiones. Se libera al final, atómico.
         }
         pthread_mutex_unlock(&grupo->mutex);
 
@@ -277,29 +295,31 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
 
                 t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
                 if (pcb != NULL) {
-                    log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
-                    mover_a_ready(pcb);
+                    finalizar_bloqueo_io(pcb, pid_finalizado);
                 }
             }
         } else {
             // SÓLO STDOUT y SLEEP pasan a READY inmediatamente acá
             t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
             if (pcb != NULL) {
-                log_info(logger, "## (%u) finalizó IO y pasa a READY", pid_finalizado);
-                mover_a_ready(pcb);
+                finalizar_bloqueo_io(pcb, pid_finalizado);
             }
         }
         
         free(texto_leido);
 
-        // Si hay otro pedido esperando este tipo, lo arrancamos
         pthread_mutex_lock(&grupo->mutex);
         iface = buscar_interfaz_por_socket(grupo, socket_fd);
-        if (iface != NULL && !queue_is_empty(grupo->procesos_esperando)) {
-            t_pedido_io* siguiente = queue_pop(grupo->procesos_esperando);
-            enviar_pedido_a_io(grupo, iface, siguiente);
-            free(siguiente->parametro_texto);
-            free(siguiente);
+        if (iface != NULL) {
+            if (!queue_is_empty(grupo->procesos_esperando)) {
+                t_pedido_io* siguiente = queue_pop(grupo->procesos_esperando);
+                enviar_pedido_a_io(grupo, iface, siguiente);
+                free(siguiente->parametro_texto);
+                free(siguiente);
+            } else {
+                iface->ocupada = false;
+                iface->pid_asignado = 0;
+            }
         }
         pthread_mutex_unlock(&grupo->mutex);
     }

@@ -265,6 +265,48 @@ static int escribir_en_stick(uint32_t dir_fisica, uint32_t tamanio, const void* 
     return r;
 }
 
+/* ── Auxiliares: I/O de usuario por dirección lógica ─────────────────
+   STDIN/STDOUT llegan desde el KS con dirección LÓGICA. La traducción a
+   física se hace acá, con la tabla de segmentos VIGENTE, y la operación se
+   parte entre Memory Sticks si el rango cruza un borde. El caller sostiene
+   mutex_lista_procesos durante toda la operación para que el segmento no se
+   mueva (compactación / suspensión) entre la traducción y el acceso real. */
+
+/* Traduce pid+dir_logica -> dir_fisica. Caller sostiene mutex_lista_procesos.
+   Devuelve 0 y setea *fisica, o -1 si el proceso/segmento no existe o la
+   operación excede el límite del segmento (SEG_FAULT). */
+static int traducir_logica_a_fisica(uint32_t pid, uint32_t dir_logica, uint32_t tamanio, uint32_t* fisica) {
+    int seg_max = config_get_int_value(config_global, "SEGMENT_MAX_SIZE");
+    t_proceso* proc = buscar_proceso(pid);
+    if (!proc) return -1;
+    uint32_t seg_id = dir_logica / seg_max;
+    uint32_t offset = dir_logica % seg_max;
+    t_segmento* seg = buscar_segmento(proc, seg_id);
+    if (!seg || offset + tamanio > seg->limite) return -1;
+    *fisica = seg->base + offset;
+    return 0;
+}
+
+/* Escribe (escribir=true) o lee 'tamanio' bytes contiguos desde 'fisica',
+   partiendo la operación por Memory Stick. Caller sostiene mutex_lista_procesos. */
+static int io_usuario_fisica(uint32_t fisica, uint32_t tamanio, void* datos, bool escribir) {
+    uint32_t restante = tamanio, desp = 0;
+    while (restante > 0) {
+        pthread_mutex_lock(&mutex_memoria);
+        t_memory_stick_info* stick = buscar_stick(fisica);
+        uint32_t fin_stick = stick ? stick->base_global + stick->tamanio : 0;
+        pthread_mutex_unlock(&mutex_memoria);
+        if (!stick) { log_error(logger, "IO usuario: sin stick para física %u", fisica); return -1; }
+        uint32_t chunk = (fisica + restante <= fin_stick) ? restante : (fin_stick - fisica);
+        int r = escribir
+            ? escribir_en_stick(fisica, chunk, (char*)datos + desp)
+            : leer_de_stick(fisica, chunk, (char*)datos + desp);
+        if (r != 0) return -1;
+        fisica += chunk; desp += chunk; restante -= chunk;
+    }
+    return 0;
+}
+
 /* ── SWAP: administración de bloques ─────────────────────────────── */
 
 /* Asigna un bloque de SWAP libre. Devuelve su número o UINT32_MAX. */
@@ -375,9 +417,10 @@ static int suspender_proceso(uint32_t pid) {
     for (int i = 0; i < cant_segs; i++) {
         t_segmento* seg = list_get(proc->tabla_segmentos, i);
 
-        /* 1. Leer el contenido del segmento desde los Memory Sticks. */
+        /* 1. Leer el contenido del segmento desde los Memory Sticks
+              (partido por stick: el segmento puede abarcar varios). */
         void* datos = malloc(seg->limite ? seg->limite : 1);
-        if (seg->limite > 0) leer_de_stick(seg->base, seg->limite, datos);
+        if (seg->limite > 0) io_usuario_fisica(seg->base, seg->limite, datos, false);
 
         /* 2. Repartir en bloques de SWAP (1 bloque = swap_block_size). */
         uint32_t n_bloques = (seg->limite + swap_block_size - 1) / swap_block_size;
@@ -482,7 +525,7 @@ static int dessuspender_proceso(uint32_t pid) {
             uint32_t tam_util = (offset + swap_block_size <= sw->limite)
                                     ? swap_block_size
                                     : (sw->limite > offset ? sw->limite - offset : 0);
-            if (tam_util > 0) escribir_en_stick(base + offset, tam_util, datos);
+            if (tam_util > 0) io_usuario_fisica(base + offset, tam_util, datos, true);
         }
         free(datos);
 
@@ -560,8 +603,8 @@ static void compactar(void) {
         if (seg->base != nueva_base && seg->limite > 0) {
             void* tmp = malloc(seg->limite);
             if (tmp) {
-                leer_de_stick(seg->base, seg->limite, tmp);
-                escribir_en_stick(nueva_base, seg->limite, tmp);
+                io_usuario_fisica(seg->base, seg->limite, tmp, false);
+                io_usuario_fisica(nueva_base, seg->limite, tmp, true);
                 free(tmp);
             }
             pthread_mutex_lock(&mutex_lista_procesos);
@@ -1017,18 +1060,26 @@ static void atender_ks(int client_fd) {
             uint32_t pid; memcpy(&pid, buf+desp, t0); desp += t0;
             
             int t1; memcpy(&t1, buf+desp, sizeof(int)); desp += sizeof(int);
-            uint32_t dir_fisica; memcpy(&dir_fisica, buf+desp, t1); desp += t1;
-            
+            uint32_t dir_logica; memcpy(&dir_logica, buf+desp, t1); desp += t1;
+
             int t2; memcpy(&t2, buf+desp, sizeof(int)); desp += sizeof(int);
             uint32_t tamanio; memcpy(&tamanio, buf+desp, t2); desp += t2;
-            
+
             int t3; memcpy(&t3, buf+desp, sizeof(int)); desp += sizeof(int);
             void* datos = buf + desp;
 
-            log_info(logger, "## PID: %u - Escribir Memoria (desde KS) - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
-            
-            // Escribimos físicamente en el Memory Stick
-            escribir_en_stick(dir_fisica, tamanio, datos);
+            // Traducción LÓGICA -> FÍSICA con la tabla vigente y escritura
+            // partida por stick, todo bajo mutex_lista_procesos para que el
+            // segmento no se mueva entre traducir y escribir.
+            pthread_mutex_lock(&mutex_lista_procesos);
+            uint32_t dir_fisica = 0;
+            if (traducir_logica_a_fisica(pid, dir_logica, tamanio, &dir_fisica) == 0) {
+                log_info(logger, "## PID: %u - Escritura - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
+                io_usuario_fisica(dir_fisica, tamanio, datos, true);
+            } else {
+                log_error(logger, "## PID: %u - Escritura fallida (SEG_FAULT/proc inexistente) - Dir. Lógica: %u - Tamaño: %u", pid, dir_logica, tamanio);
+            }
+            pthread_mutex_unlock(&mutex_lista_procesos);
             free(buf);
 
             // Le respondemos al KS para destrabar el IoManager
@@ -1051,19 +1102,26 @@ static void atender_ks(int client_fd) {
             uint32_t pid; memcpy(&pid, buf+desp, t0); desp += t0;
             
             int t1; memcpy(&t1, buf+desp, sizeof(int)); desp += sizeof(int);
-            uint32_t dir_fisica; memcpy(&dir_fisica, buf+desp, t1); desp += t1;
-            
+            uint32_t dir_logica; memcpy(&dir_logica, buf+desp, t1); desp += t1;
+
             int t2; memcpy(&t2, buf+desp, sizeof(int)); desp += sizeof(int);
             uint32_t tamanio; memcpy(&tamanio, buf+desp, t2);
             free(buf);
 
-            log_info(logger, "## PID: %u - Leer Memoria (desde KS) - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
-
             void* datos = malloc(tamanio);
             memset(datos, 0, tamanio);
-            
-            // Leemos del Memory Stick
-            leer_de_stick(dir_fisica, tamanio, datos);
+
+            // Traducción LÓGICA -> FÍSICA con la tabla vigente y lectura
+            // partida por stick, bajo mutex_lista_procesos (ver escritura).
+            pthread_mutex_lock(&mutex_lista_procesos);
+            uint32_t dir_fisica = 0;
+            if (traducir_logica_a_fisica(pid, dir_logica, tamanio, &dir_fisica) == 0) {
+                log_info(logger, "## PID: %u - Lectura - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
+                io_usuario_fisica(dir_fisica, tamanio, datos, false);
+            } else {
+                log_error(logger, "## PID: %u - Lectura fallida (SEG_FAULT/proc inexistente) - Dir. Lógica: %u - Tamaño: %u", pid, dir_logica, tamanio);
+            }
+            pthread_mutex_unlock(&mutex_lista_procesos);
 
             // Le devolvemos el texto leído al KS
             pthread_mutex_lock(&mutex_ks_write);

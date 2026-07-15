@@ -63,13 +63,13 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
     }
 
     if (strcmp(nombre, "STDOUT") == 0) {
-        uint32_t dir_fisica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
+        uint32_t dir_logica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
         uint32_t tamanio = parametro2 ? (uint32_t)atoi(parametro2) : 0;
 
         pthread_mutex_lock(&mutex_km_write);
         t_paquete* pkt = crear_paquete(LEER_MEMORIA);
         agregar_a_paquete(pkt, &pid, sizeof(uint32_t));
-        agregar_a_paquete(pkt, &dir_fisica, sizeof(uint32_t));
+        agregar_a_paquete(pkt, &dir_logica, sizeof(uint32_t));
         agregar_a_paquete(pkt, &tamanio, sizeof(uint32_t));
         enviar_paquete(pkt, fd_kernel_memory);
         eliminar_paquete(pkt);
@@ -99,11 +99,11 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
     }
 
     if (strcmp(nombre, "STDIN") == 0) {
-        uint32_t dir_fisica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
+        uint32_t dir_logica = parametro1 ? (uint32_t)atoi(parametro1) : 0;
         uint32_t tamanio = parametro2 ? (uint32_t)atoi(parametro2) : 0;
 
         pcb_cambiar_estado(pcb, BLOCK);
-        io_manager_encolar_bloqueado("STDIN", pcb, tamanio, dir_fisica, NULL);
+        io_manager_encolar_bloqueado("STDIN", pcb, tamanio, dir_logica, NULL);
         mediano_plazo_al_bloquear(pcb);
         return SYSCALL_RESULTADO_BLOQUEAR;
     }

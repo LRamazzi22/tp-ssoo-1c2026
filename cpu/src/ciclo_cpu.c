@@ -193,18 +193,21 @@ int ejecutar_instruccion(int codigo_instruccion) {
                 break;
             }
 
-            // 3. Convertimos los números resultantes a string para tu función de red
-            char arg1_fisica[32];
+            // 3. Enviamos la dirección LÓGICA (no la física): KM la traduce recién
+            //    al momento de leer/escribir, con la tabla de segmentos vigente.
+            //    Si tradujéramos acá, la física quedaría obsoleta si el segmento se
+            //    mueve (compactación/suspensión) mientras la IO está pendiente.
+            char arg1_logica[32];
             char arg2_tamanio[32];
-            snprintf(arg1_fisica, sizeof(arg1_fisica), "%u", dir_fisica);
+            snprintf(arg1_logica, sizeof(arg1_logica), "%u", dir_logica);
             snprintf(arg2_tamanio, sizeof(arg2_tamanio), "%u", tamanio);
 
             log_info(logger, "## PID: %u - Ejecutando: STDOUT - %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
 
             los_registros_de_la_cpu->PC += 1;
-            
+
             // 4. Mandamos los strings de los números al Kernel Scheduler
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", arg1_fisica, arg2_tamanio);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDOUT", arg1_logica, arg2_tamanio);
             resultado = RESULTADO_SYSCALL;
             break;
         }
@@ -234,15 +237,18 @@ int ejecutar_instruccion(int codigo_instruccion) {
                 break;
             }
 
-            char arg1_fisica[32];
+            // Enviamos la dirección LÓGICA: KM traduce al momento de escribir
+            // (evita usar una física obsoleta si el segmento se movió mientras
+            //  el proceso estuvo bloqueado/suspendido esperando el input).
+            char arg1_logica[32];
             char arg2_tamanio[32];
-            snprintf(arg1_fisica, sizeof(arg1_fisica), "%u", dir_fisica);
+            snprintf(arg1_logica, sizeof(arg1_logica), "%u", dir_logica);
             snprintf(arg2_tamanio, sizeof(arg2_tamanio), "%u", tamanio);
 
             log_info(logger, "## PID: %u - Ejecutando: STDIN - %s %s", pid_en_ejecucion, instruccion_separada[1], instruccion_separada[2]);
 
             los_registros_de_la_cpu->PC += 1;
-            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", arg1_fisica, arg2_tamanio);
+            devolver_proceso_al_ks(SYSCALL_REQUEST_CODE, "STDIN", arg1_logica, arg2_tamanio);
             resultado = RESULTADO_SYSCALL;
             break;
         }
