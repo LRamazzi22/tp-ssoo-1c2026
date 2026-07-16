@@ -79,7 +79,7 @@ static void finalizar_proceso(t_pcb* pcb, const char* motivo) {
     mediano_plazo_unlock_estados();
 }
 
-static void finalizar_todos_los_procesos() {
+void finalizar_todos_los_procesos() {
     log_error(logger, "BSOD: finalizando todos los procesos por corrupción de memoria");
 
     pthread_mutex_lock(&mutex_new);
@@ -95,6 +95,13 @@ static void finalizar_todos_los_procesos() {
         finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
     }
     pthread_mutex_unlock(&mutex_ready);
+
+    pthread_mutex_lock(&mutex_susp_ready);
+    while (!list_is_empty(cola_susp_ready)) {
+        t_pcb* pcb = list_remove(cola_susp_ready, 0);
+        finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
+    }
+    pthread_mutex_unlock(&mutex_susp_ready);
 }
 
 /* El KM listener ya no lee del socket de KM directamente.
