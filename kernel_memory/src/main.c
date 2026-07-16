@@ -231,7 +231,84 @@ static int stick_escribir_raw(t_memory_stick_info* stick, uint32_t dir_local, ui
     return 0;
 }
 
-/* Public stick read: acquires mutex and routes by physical address */
+static int leer_de_stick(uint32_t dir_fisica, uint32_t tamanio, void* out) {
+    uint32_t offset = 0;
+
+    while (tamanio > 0) {
+        pthread_mutex_lock(&mutex_memoria);
+        t_memory_stick_info* stick = buscar_stick(dir_fisica);
+        if (!stick) {
+            pthread_mutex_unlock(&mutex_memoria);
+            log_error(logger, "LEER: sin stick para dir_fisica %u", dir_fisica);
+            return -1;
+        }
+
+        /* 1. Calculamos cuántos bytes podemos leer en ESTE stick como máximo */
+        uint32_t dir_local = dir_fisica - stick->base_global;
+        uint32_t bytes_disponibles_en_stick = stick->tamanio - dir_local;
+        uint32_t bytes_a_leer = (tamanio < bytes_disponibles_en_stick) ? tamanio : bytes_disponibles_en_stick;
+
+        /* 2. Tomamos el mutex del stick y SOLTAMOS el global de memoria para no hacer cuello de botella */
+        pthread_mutex_lock(&stick->mutex_io);
+        pthread_mutex_unlock(&mutex_memoria);
+
+        /* 3. Leemos el fragmento directamente en el offset correspondiente del buffer de salida */
+        int r = stick_leer_raw(stick, dir_local, bytes_a_leer, (char*)out + offset);
+        pthread_mutex_unlock(&stick->mutex_io);
+
+        if (r == -1) {
+            log_error(logger, "LEER: falló lectura de %u bytes en stick FD %d (dir_fisica %u)", bytes_a_leer, stick->fd, dir_fisica);
+            return -1;
+        }
+
+        /* 4. Avanzamos los punteros y restamos lo que ya leímos para la próxima vuelta del while */
+        dir_fisica += bytes_a_leer;
+        offset     += bytes_a_leer;
+        tamanio    -= bytes_a_leer;
+    }
+    return 0;
+}
+
+/* Public stick write: soporta escrituras que abarcan múltiples Memory Sticks */
+static int escribir_en_stick(uint32_t dir_fisica, uint32_t tamanio, const void* datos) {
+    uint32_t offset = 0;
+
+    while (tamanio > 0) {
+        pthread_mutex_lock(&mutex_memoria);
+        t_memory_stick_info* stick = buscar_stick(dir_fisica);
+        if (!stick) {
+            pthread_mutex_unlock(&mutex_memoria);
+            log_error(logger, "ESCRIBIR: sin stick para dir_fisica %u", dir_fisica);
+            return -1;
+        }
+
+        /* 1. Calculamos cuántos bytes entran en ESTE stick como máximo */
+        uint32_t dir_local = dir_fisica - stick->base_global;
+        uint32_t bytes_disponibles_en_stick = stick->tamanio - dir_local;
+        uint32_t bytes_a_escribir = (tamanio < bytes_disponibles_en_stick) ? tamanio : bytes_disponibles_en_stick;
+
+        /* 2. Tomamos el mutex del stick y soltamos el global */
+        pthread_mutex_lock(&stick->mutex_io);
+        pthread_mutex_unlock(&mutex_memoria);
+
+        /* 3. Escribimos mandando el puntero desplazado (datos + offset) */
+        int r = stick_escribir_raw(stick, dir_local, bytes_a_escribir, (const char*)datos + offset);
+        pthread_mutex_unlock(&stick->mutex_io);
+
+        if (r == -1) {
+            log_error(logger, "ESCRIBIR: falló escritura de %u bytes en stick FD %d (dir_fisica %u)", bytes_a_escribir, stick->fd, dir_fisica);
+            return -1;
+        }
+
+        /* 4. Avanzamos para la próxima vuelta */
+        dir_fisica += bytes_a_escribir;
+        offset     += bytes_a_escribir;
+        tamanio    -= bytes_a_escribir;
+    }
+    return 0;
+}
+
+/* Public stick read: acquires mutex and routes by physical address 
 static int leer_de_stick(uint32_t dir_fisica, uint32_t tamanio, void* out) {
     pthread_mutex_lock(&mutex_memoria);
     t_memory_stick_info* stick = buscar_stick(dir_fisica);
@@ -248,7 +325,7 @@ static int leer_de_stick(uint32_t dir_fisica, uint32_t tamanio, void* out) {
     return r;
 }
 
-/* Public stick write */
+/* Public stick write 
 static int escribir_en_stick(uint32_t dir_fisica, uint32_t tamanio, const void* datos) {
     pthread_mutex_lock(&mutex_memoria);
     t_memory_stick_info* stick = buscar_stick(dir_fisica);
@@ -263,7 +340,7 @@ static int escribir_en_stick(uint32_t dir_fisica, uint32_t tamanio, const void* 
     int r = stick_escribir_raw(stick, dir_local, tamanio, datos);
     pthread_mutex_unlock(&stick->mutex_io);
     return r;
-}
+}/*
 
 /* ── Auxiliares: I/O de usuario por dirección lógica ─────────────────
    STDIN/STDOUT llegan desde el KS con dirección LÓGICA. La traducción a
