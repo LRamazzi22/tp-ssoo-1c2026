@@ -130,7 +130,9 @@ void mutex_unlock(const char* nombre, t_pcb* requester) {
 	} else {
 		log_warning(logger, "mutex_unlock: pcb %u no tenia lista mutexes_tomados al liberar %s", requester->pid, nombre);
 	}
-
+	
+	log_info(logger, "## (%u) Libera el Mutex %s", requester->pid, nombre);
+	
 	t_pcb* ant_prop = requester; // Guardamos el anterior propietario para recalcular su prioridad
 
 	if (mutex->procesosEnEspera != NULL && !list_is_empty(mutex->procesosEnEspera)) {
