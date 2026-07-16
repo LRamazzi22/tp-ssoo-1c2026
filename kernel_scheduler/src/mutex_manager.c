@@ -73,6 +73,8 @@ void mutex_lock(const char* nombre, t_pcb* requester) {
 	pthread_mutex_lock(&mutex->lock);
 	pthread_mutex_unlock(&lista_mutex_lock);
 
+	t_pcb* prop_a_heredar = NULL;
+
 	if (mutex->propietario == NULL) {
 		mutex->propietario = requester;
 		list_add(requester->mutexes_tomados, strdup(nombre)); // Agregamos el mutex a la lista de mutexes tomados por el proceso
@@ -80,8 +82,7 @@ void mutex_lock(const char* nombre, t_pcb* requester) {
 	} else {
 		t_pcb* prop = mutex->propietario;
 		if (prop != NULL && requester->prioridad_actual < prop->prioridad_actual) {
-			aplicar_prioridad(prop, requester->prioridad_actual);
-			heredar_prioridad(prop);
+			prop_a_heredar = prop;
 		}
 
 		list_add(mutex->procesosEnEspera, requester);
@@ -90,6 +91,11 @@ void mutex_lock(const char* nombre, t_pcb* requester) {
 		mediano_plazo_al_bloquear(requester);
 	}
 	pthread_mutex_unlock(&mutex->lock);
+
+	if (prop_a_heredar != NULL) {
+		aplicar_prioridad(prop_a_heredar, requester->prioridad_actual);
+		heredar_prioridad(prop_a_heredar);
+	}
 }
 
 void mutex_unlock(const char* nombre, t_pcb* requester) {
