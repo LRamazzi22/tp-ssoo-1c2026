@@ -15,7 +15,9 @@
 extern t_log* logger;
 extern t_list* cola_ready;
 extern pthread_mutex_t mutex_ready;
-extern pthread_cond_t cond_ready;
+#include <semaphore.h>
+
+extern sem_t sem_ready;
 extern pthread_mutex_t mutex_km_write;
 extern int fd_kernel_memory;
 
@@ -125,7 +127,7 @@ static void mover_a_ready(t_pcb* pcb) {
     pthread_mutex_lock(&mutex_ready);
     list_add(cola_ready, pcb);
     pthread_mutex_unlock(&mutex_ready);
-    pthread_cond_broadcast(&cond_ready);
+    sem_post(&sem_ready);
 }
 
 void io_manager_encolar_bloqueado(char* tipo, t_pcb* pcb, int parametro_extra,uint32_t dir_fisica, char* parametro_str) {

@@ -1,0 +1,9 @@
+#include <planificador_mediano_plazo.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdbool.h>
+#include <semaphore.h>
+#include <commons/collections/list.h>
+#include <commons/log.h>
+#include <utils/utils.h>

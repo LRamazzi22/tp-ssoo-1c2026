@@ -1,117 +1,97 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+#include <stdarg.h>
+
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <semaphore.h>
 
 #include <commons/collections/list.h>
 #include <commons/log.h>
 #include <IoManager.h>
 
 #include <planificador_largo_plazo.h>
-
-#include <gestor_procesos.h>
 #include <utils/utils.h>
+#include <utils/protocol.h>
 
+/* Logger y descriptor del socket con Kernel Memory (definidos en main.c) */
 extern t_log* logger;
 extern int fd_kernel_memory;
 
-static t_list* cola_new;
-t_list* cola_ready;
+/* Colas de procesos: NEW y READY */
+static t_list* cola_new;   // lista de t_pcb* en estado NEW
+t_list* cola_ready; // lista de t_pcb* en estado READY
 
-static pthread_mutex_t mutex_new  = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t mutex_ready       = PTHREAD_MUTEX_INITIALIZER;
-pthread_cond_t  cond_ready        = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t cond_new    = PTHREAD_COND_INITIALIZER;
+/* Sincronización para acceso concurrente a las colas */
+static pthread_mutex_t mutex_new = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
+sem_t sem_ready; // contador de PCBs en READY, notifica al planificador corto plazo
 
-pthread_mutex_t mutex_km_write    = PTHREAD_MUTEX_INITIALIZER;
-
+/* Sincronización para BSOD (corrupción de memoria) */
 static pthread_mutex_t mutex_bsod = PTHREAD_MUTEX_INITIALIZER;
 static bool bsod_flag = false;
 
-/* Acceso a CPU: declaradas en main.c */
-extern int cpu_socket_global;
-extern pthread_mutex_t mutex_cpu_socket;
-extern t_pcb* pcb_en_ejecucion;
-extern pthread_mutex_t mutex_pcb_ejecucion;
-extern pthread_mutex_t mutex_ready;
+void iniciar_planificacion_largo_plazo(){
+    cola_new = list_create();
+	cola_ready = list_create();
 
-static void mover_a_ready(t_pcb* pcb) {
-    pcb_cambiar_estado(pcb, READY);
-    pthread_mutex_lock(&mutex_ready);
-    list_add(cola_ready, pcb);
-    pthread_mutex_unlock(&mutex_ready);
-    pthread_cond_broadcast(&cond_ready);
-}
-static void registrar_proceso_en_kernel_memory(uint32_t pid, const char* path) {
-    pthread_mutex_lock(&mutex_km_write);
-    t_paquete* paquete = crear_paquete(REGISTRAR_PROCESO);
-    agregar_int_a_paquete(paquete, (int)pid);
-    agregar_a_paquete(paquete, (void*)path, strlen(path) + 1);
-    enviar_paquete(paquete, fd_kernel_memory);
-    eliminar_paquete(paquete);
-    pthread_mutex_unlock(&mutex_km_write);
-    log_debug(logger, "REGISTRAR_PROCESO -> KM - PID: %u - Path: %s", pid, path);
-}
+	sem_init(&sem_ready, 0, 0);
 
-void iniciar_planificacion_largo_plazo(void) {
-    cola_new   = list_create();
-    cola_ready = list_create();
-
-    pthread_t hilo_new;
-    pthread_create(&hilo_new, NULL, planificador_new_to_ready, NULL);
-    pthread_detach(hilo_new);
+	pthread_t hilo_new_to_ready;
+	pthread_create(&hilo_new_to_ready, NULL, planificador_new_to_ready, NULL);
+	pthread_detach(hilo_new_to_ready);
 
     pthread_t hilo_km;
-    pthread_create(&hilo_km, NULL, planificador_kernel_memory_listener, NULL);
+	pthread_create(&hilo_km, NULL, planificador_kernel_memory_listener, NULL);
     pthread_detach(hilo_km);
 }
 
-void* planificador_new_to_ready(void* _unused) {
-    (void)_unused;
-    while (1) {
-        pthread_mutex_lock(&mutex_bsod);
-        bool bsod = bsod_flag;
-        pthread_mutex_unlock(&mutex_bsod);
-        if (bsod) break;
-
-        pthread_mutex_lock(&mutex_new);
-        while (list_is_empty(cola_new)) {
-            pthread_cond_wait(&cond_new, &mutex_new);
-            pthread_mutex_lock(&mutex_bsod);
-            bool b = bsod_flag;
-            pthread_mutex_unlock(&mutex_bsod);
-            if (b) { pthread_mutex_unlock(&mutex_new); return NULL; }
-        }
-        t_pcb* pcb = list_remove(cola_new, 0);
-        pthread_mutex_unlock(&mutex_new);
-
-        if (!pcb) continue;
-        pcb_cambiar_estado(pcb, READY);
-        pthread_mutex_lock(&mutex_ready);
-        list_add(cola_ready, pcb);
-        pthread_mutex_unlock(&mutex_ready);
-        pthread_cond_broadcast(&cond_ready);
-    }
-    return NULL;
+void* planificador_new_to_ready(void* _unused){
+	(void)_unused;
+	pthread_mutex_lock(&mutex_bsod);
+	bool bsod = bsod_flag;
+	pthread_mutex_unlock(&mutex_bsod);
+	while (!bsod){
+		pthread_mutex_lock(&mutex_new);
+		while (!list_is_empty(cola_new)){
+			t_pcb* pcb = list_remove(cola_new, 0);
+			if (pcb){
+				encolar_ready(pcb);
+			}
+		}
+		pthread_mutex_unlock(&mutex_new);
+		sleep(1);
+		pthread_mutex_lock(&mutex_bsod);
+		bsod = bsod_flag;
+		pthread_mutex_unlock(&mutex_bsod);
+	}
+	return NULL;
 }
 
-static void finalizar_proceso(t_pcb* pcb, const char* motivo) {
-    if (!pcb) return;
-    log_info(logger, "## (%u) finalizó su ejecución con motivo de %s", pcb->pid, motivo);
-    gestor_procesos_eliminar(pcb->pid);
-    pcb_destruir(pcb);
+static void finalizar_proceso(t_pcb* pcb, const char* motivo){
+	if (!pcb) return;
+	pcb_cambiar_estado(pcb, EXIT_PROCESS);
+	log_info(logger, "## (%u) finalizó su ejecución con motivo de %s", pcb->pid, motivo);
+	pcb_destruir(pcb);
 }
 
-static void finalizar_todos_los_procesos(void) {
-    log_error(logger, "BSOD: finalizando todos los procesos por corrupción de memoria");
-    pthread_mutex_lock(&mutex_new);
-    while (!list_is_empty(cola_new)) finalizar_proceso(list_remove(cola_new, 0), "CORRUPCION_MEMORIA");
-    pthread_mutex_unlock(&mutex_new);
-    pthread_mutex_lock(&mutex_ready);
-    while (!list_is_empty(cola_ready)) finalizar_proceso(list_remove(cola_ready, 0), "CORRUPCION_MEMORIA");
-    pthread_mutex_unlock(&mutex_ready);
+static void finalizar_todos_los_procesos(){
+	log_error(logger, "BSOD: finalizando todos los procesos por corrupción de memoria");
+
+	pthread_mutex_lock(&mutex_new);
+	while (!list_is_empty(cola_new)){
+		t_pcb* pcb = list_remove(cola_new, 0);
+		finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
+	}
+	pthread_mutex_unlock(&mutex_new);
+
+	pthread_mutex_lock(&mutex_ready);
+	while (!list_is_empty(cola_ready)){
+		t_pcb* pcb = list_remove(cola_ready, 0);
+		finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
+	}
+	pthread_mutex_unlock(&mutex_ready);
 }
 
 void* planificador_kernel_memory_listener(void* _unused) {
@@ -322,21 +302,40 @@ void* planificador_kernel_memory_listener(void* _unused) {
     return NULL;
 }
 
-void crear_proceso_nuevo(char* path_instrucciones, uint32_t prioridad) {
-    uint32_t pid = gestor_procesos_proximo_pid();
-    t_pcb* pcb   = pcb_crear(pid, prioridad);
+void crear_proceso_nuevo(char* path_instrucciones, uint32_t pid){
+	t_pcb* nuevo_pcb = pcb_crear(pid, 0);
+	if (!nuevo_pcb) return;
 
-    log_info(logger, "## (%u) Se crea el proceso - Estado: NEW", pid);
+	log_info(logger, "## (%u) Se crea el proceso - Estado: %s", nuevo_pcb->pid, pcb_nombre_estado(nuevo_pcb->estado));
 
-    gestor_procesos_registrar(pcb);
-    registrar_proceso_en_kernel_memory(pid, path_instrucciones);
-
-    pthread_mutex_lock(&mutex_new);
-    list_add(cola_new, pcb);
-    pthread_mutex_unlock(&mutex_new);
-    pthread_cond_signal(&cond_new);
+	pthread_mutex_lock(&mutex_new);
+	list_add(cola_new, nuevo_pcb);
+	pthread_mutex_unlock(&mutex_new);
 }
 
-void crear_proceso_inicial(char* path_instrucciones) {
-    crear_proceso_nuevo(path_instrucciones, 0);
+void encolar_ready(t_pcb* pcb) {
+	if (pcb == NULL) return;
+
+	pthread_mutex_lock(&mutex_ready);
+	list_add(cola_ready, pcb);
+	pthread_mutex_unlock(&mutex_ready);
+
+	pcb_cambiar_estado(pcb, READY);
+	sem_post(&sem_ready);
+
+	extern t_pcb* pcb_en_ejecucion;
+	extern int cpu_socket_global;
+	extern char algoritmo[];
+
+	if (strcmp(algoritmo, "CMN") == 0) {
+		if (pcb_en_ejecucion != NULL && pcb->prioridad_actual > pcb_en_ejecucion->prioridad_actual) {
+			if (cpu_socket_global != -1) {
+				t_paquete* paquete_interrupcion = crear_paquete(INTERRUPCION_QUANTUM);
+				agregar_int_a_paquete(paquete_interrupcion, pcb_en_ejecucion->pid);
+				enviar_paquete(paquete_interrupcion, cpu_socket_global);
+				eliminar_paquete(paquete_interrupcion);
+				log_info(logger, "Interrupción de desalojo enviada al PID %u por llegada de PID %u con mayor prioridad", pcb_en_ejecucion->pid, pcb->pid);
+			}
+		}
+	}
 }

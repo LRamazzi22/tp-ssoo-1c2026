@@ -8,6 +8,9 @@
 
 void iniciar_planificacion_corto_plazo(char* algoritmo_elegido);
 void* hilo_planificador_corto_plazo(void* _unused);
-void* hilo_cronometro_quantum(void* args);
+t_pcb* algoritmo_fifo();
+t_pcb* algoritmo_round_robin();
+t_pcb* algoritmo_colas_multinivel();
+void notificar_cambio_prioridad(t_pcb* pcb);
 
 #endif
