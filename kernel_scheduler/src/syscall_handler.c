@@ -39,6 +39,7 @@ int leer_operacion_km_skip_async(void) {
             void* buf = recibir_buffer(&tam, fd_kernel_memory);
             free(buf);
             log_error(logger, "BSOD: Kernel Memory reportó corrupción de memoria");
+            finalizar_todos_los_procesos();
             _exit(EXIT_FAILURE);
         }
         return cod;
