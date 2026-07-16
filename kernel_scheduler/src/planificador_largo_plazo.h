@@ -4,7 +4,7 @@
 #include <utils/utils.h>
 
 void iniciar_planificacion_largo_plazo();
-void finalizar_todos_los_procesos();
+void* finalizar_todos_los_procesos();
 void* planificador_new_to_ready(void* _unused);
 void* planificador_kernel_memory_listener(void* _unused);
 uint32_t crear_proceso_nuevo(char* path_instrucciones, uint32_t prioridad);
