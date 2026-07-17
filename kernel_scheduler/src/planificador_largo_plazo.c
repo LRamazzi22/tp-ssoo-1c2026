@@ -96,12 +96,12 @@ void finalizar_todos_los_procesos() {
     }
     pthread_mutex_unlock(&mutex_ready);
 
-    pthread_mutex_lock(&mutex_susp_ready);
-    while (!list_is_empty(cola_susp_ready)) {
-        t_pcb* pcb = list_remove(cola_susp_ready, 0);
+    t_list* suspendidos = mediano_plazo_extraer_suspendidos();
+    while (!list_is_empty(suspendidos)) {
+        t_pcb* pcb = list_remove(suspendidos, 0);
         finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
     }
-    pthread_mutex_unlock(&mutex_susp_ready);
+    list_destroy(suspendidos);
 }
 
 /* El KM listener ya no lee del socket de KM directamente.

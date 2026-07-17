@@ -227,6 +227,23 @@ void mediano_plazo_unlock_estados(void) {
     pthread_mutex_unlock(&mutex_transicion_block);
 }
 
+t_list* mediano_plazo_extraer_suspendidos(void) {
+    t_list* extraidos = list_create();
+
+    pthread_mutex_lock(&mutex_susp_ready);
+    if (cola_susp_ready != NULL) {
+        while (!list_is_empty(cola_susp_ready)) {
+            t_pcb* pcb = list_remove(cola_susp_ready, 0);
+            if (pcb != NULL) {
+                list_add(extraidos, pcb);
+            }
+        }
+    }
+    pthread_mutex_unlock(&mutex_susp_ready);
+
+    return extraidos;
+}
+
 /* ── Inicialización ───────────────────────────────────────────────── */
 
 void iniciar_planificacion_mediano_plazo(int timeout_ms) {

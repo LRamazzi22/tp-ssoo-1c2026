@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <commons/collections/list.h>
 #include <commons/config.h>
 #include <utils/utils.h>
 
@@ -29,5 +30,9 @@ void mediano_plazo_notificar_memoria_disponible(void);
    mientras un timer de suspensión está evaluando su estado. */
 void mediano_plazo_lock_estados(void);
 void mediano_plazo_unlock_estados(void);
+
+/* Extrae y devuelve todos los Procesos en SUSP.READY.
+   El llamador pasa a ser dueño de la lista y debe destruirla con list_destroy(). */
+t_list* mediano_plazo_extraer_suspendidos(void);
 
 #endif
