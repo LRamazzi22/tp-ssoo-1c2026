@@ -239,7 +239,6 @@ static uint32_t prioridad_herencia(t_pcb* pcb) {
 	if (pcb == NULL) return 0;
 	// Empezamos con la prioridad original del proceso (menor numero = mayor prioridad)
 	uint32_t mejor_prioridad = pcb->prioridad;
-
 	pthread_mutex_lock(&lista_mutex_lock);
 	if (lista_mutex != NULL && pcb->mutexes_tomados != NULL) {
 		for (int i = 0; i < list_size(pcb->mutexes_tomados); i++) {
@@ -261,6 +260,8 @@ static uint32_t prioridad_herencia(t_pcb* pcb) {
 		}
 	}
 	pthread_mutex_unlock(&lista_mutex_lock);
+	if (strcmp(algoritmo, "CMN") == 0 && colas_cmn > 0 && mejor_prioridad >= (uint32_t)colas_cmn)
+		mejor_prioridad = (uint32_t)(colas_cmn - 1);
 	return mejor_prioridad;
 }
 
