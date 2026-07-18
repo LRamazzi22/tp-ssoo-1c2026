@@ -878,7 +878,7 @@ void atender_cpu(int client_fd) {
 
 static void atender_ks(int client_fd) {
     fd_kernel_scheduler = client_fd;
-    log_info(logger, "## Kernel Scheduler Conectado");
+    log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %u", fd_kernel_scheduler);
 
     while (1) {
         int cod_op = recibir_operacion(client_fd);
