@@ -47,7 +47,8 @@ typedef enum{
     LEER_BLOQUE,
     ESCRIBIR_BLOQUE,
     SUSPENDER_PROCESO,
-    DESSUSPENDER_PROCESO
+    DESSUSPENDER_PROCESO,
+    AVISO_NUEVA_CPU
 } op_code;
 
 typedef enum{

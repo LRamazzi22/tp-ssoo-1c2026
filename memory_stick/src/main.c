@@ -25,6 +25,27 @@ void procesar_peticiones_kernel_memory(int client_fd){
         }
 
     switch (cod_op) {
+       case AVISO_NUEVA_CPU: { 
+            int tam_buffer = 0;
+            void* buffer = recibir_buffer(&tam_buffer, client_fd);
+            if (!buffer) break;
+
+            // 1. Leemos los primeros 4 bytes que indican cuánto mide el string del ID
+            int tam_string = 0;
+            memcpy(&tam_string, buffer, sizeof(int));
+
+            // 2. Copiamos el número de CPU saltando los 4 bytes del tamaño (buffer + sizeof(int))
+            char* id_cpu = malloc(tam_string + 1);
+            memcpy(id_cpu, buffer + sizeof(int), tam_string);
+            id_cpu[tam_string] = '\0'; // Nos aseguramos que termine en nulo para que imprima bien
+
+            // ¡ACÁ VA A SALIR PERFECTO EL NÚMERO!
+            log_info(logger, "## CPU %s Conectada", id_cpu);
+            
+            free(id_cpu);
+            free(buffer);
+            break;
+        }
         case LEER_MEMORIA: {
             // 1. Recibimos la dirección y el tamaño a leer
             t_list* paquete = recibir_paquete(client_fd);

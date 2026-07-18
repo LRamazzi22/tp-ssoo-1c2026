@@ -23,6 +23,10 @@ typedef struct {
     uint32_t tamanio;
 } t_hueco;
 
+// para poder hacer los logs de la cpu en los sticks
+t_list* lista_cpus_conectadas = NULL; // Guardará char* con el ID de cada CPU
+pthread_mutex_t mutex_cpus = PTHREAD_MUTEX_INITIALIZER;
+
 typedef struct {
     int fd;
     uint32_t tamanio;
@@ -69,6 +73,15 @@ pthread_mutex_t mutex_memoria        = PTHREAD_MUTEX_INITIALIZER; /* lista_stick
 pthread_mutex_t mutex_ks_write       = PTHREAD_MUTEX_INITIALIZER; /* writes to fd_kernel_scheduler */
 
 /* ── Auxiliares: procesos ─────────────────────────────────────────── */
+//Lo uso para avisarle al stick que agregue una cpu
+static void notificar_cpu_a_stick(t_memory_stick_info* stick, const char* id_cpu) {
+    pthread_mutex_lock(&stick->mutex_io);
+    t_paquete* pkt = crear_paquete(AVISO_NUEVA_CPU);
+    agregar_a_paquete(pkt, (void*)id_cpu, strlen(id_cpu));
+    enviar_paquete(pkt, stick->fd);
+    eliminar_paquete(pkt);
+    pthread_mutex_unlock(&stick->mutex_io);
+}
 
 static t_proceso* buscar_proceso(uint32_t pid) {
     for (int i = 0; i < list_size(lista_procesos); i++) {
@@ -161,7 +174,8 @@ static uint32_t asignar_hueco(uint32_t tamanio) {
 static void liberar_hueco(uint32_t base, uint32_t tamanio) {
     t_hueco* pred = NULL;
     t_hueco* succ = NULL;
-    int pred_idx = -1, succ_idx = -1;
+    int pred_idx = -1;
+    int succ_idx = -1;
 
     for (int i = 0; i < list_size(lista_huecos); i++) {
         t_hueco* h = list_get(lista_huecos, i);
@@ -308,50 +322,6 @@ static int escribir_en_stick(uint32_t dir_fisica, uint32_t tamanio, const void* 
     return 0;
 }
 
-/* Public stick read: acquires mutex and routes by physical address 
-static int leer_de_stick(uint32_t dir_fisica, uint32_t tamanio, void* out) {
-    pthread_mutex_lock(&mutex_memoria);
-    t_memory_stick_info* stick = buscar_stick(dir_fisica);
-    if (!stick) {
-        pthread_mutex_unlock(&mutex_memoria);
-        log_error(logger, "LEER: sin stick para dir_fisica %u", dir_fisica);
-        return -1;
-    }
-    uint32_t dir_local = dir_fisica - stick->base_global;
-    pthread_mutex_lock(&stick->mutex_io);
-    pthread_mutex_unlock(&mutex_memoria);
-    int r = stick_leer_raw(stick, dir_local, tamanio, out);
-    pthread_mutex_unlock(&stick->mutex_io);
-    return r;
-}
-
-/* Public stick write 
-static int escribir_en_stick(uint32_t dir_fisica, uint32_t tamanio, const void* datos) {
-    pthread_mutex_lock(&mutex_memoria);
-    t_memory_stick_info* stick = buscar_stick(dir_fisica);
-    if (!stick) {
-        pthread_mutex_unlock(&mutex_memoria);
-        log_error(logger, "ESCRIBIR: sin stick para dir_fisica %u", dir_fisica);
-        return -1;
-    }
-    uint32_t dir_local = dir_fisica - stick->base_global;
-    pthread_mutex_lock(&stick->mutex_io);
-    pthread_mutex_unlock(&mutex_memoria);
-    int r = stick_escribir_raw(stick, dir_local, tamanio, datos);
-    pthread_mutex_unlock(&stick->mutex_io);
-    return r;
-}/*
-
-/* ── Auxiliares: I/O de usuario por dirección lógica ─────────────────
-   STDIN/STDOUT llegan desde el KS con dirección LÓGICA. La traducción a
-   física se hace acá, con la tabla de segmentos VIGENTE, y la operación se
-   parte entre Memory Sticks si el rango cruza un borde. El caller sostiene
-   mutex_lista_procesos durante toda la operación para que el segmento no se
-   mueva (compactación / suspensión) entre la traducción y el acceso real. */
-
-/* Traduce pid+dir_logica -> dir_fisica. Caller sostiene mutex_lista_procesos.
-   Devuelve 0 y setea *fisica, o -1 si el proceso/segmento no existe o la
-   operación excede el límite del segmento (SEG_FAULT). */
 static int traducir_logica_a_fisica(uint32_t pid, uint32_t dir_logica, uint32_t tamanio, uint32_t* fisica) {
     int seg_max = config_get_int_value(config_global, "SEGMENT_MAX_SIZE");
     t_proceso* proc = buscar_proceso(pid);
@@ -634,11 +604,11 @@ static int dessuspender_proceso(uint32_t pid) {
 /* ── Compactación ────────────────────────────────────────────────── */
 
 typedef struct { t_segmento* seg; } t_seg_ref;
-
+/*
 static int cmp_seg_base(void* a, void* b) {
     return (int)(((t_seg_ref*)a)->seg->base - ((t_seg_ref*)b)->seg->base);
 }
-
+*/
 /* Compactar: debe llamarse con CPUs desalojadas (no hay I/O concurrente).
    No toma mutex_lista_procesos ni mutex_memoria internamente para evitar
    deadlock con las funciones de I/O que los toman. */
@@ -1253,6 +1223,16 @@ static void atender_memory_stick(int client_fd, const char* identificador) {
 
     log_info(logger, "## Memory Stick de %u bytes registrada (base_global: %u)", tamanio_stick, base);
 
+    // ── NUEVO: Le avisamos de todas las CPUs que ya están conectadas ──
+    pthread_mutex_lock(&mutex_cpus);
+    if (lista_cpus_conectadas != NULL) {
+        for (int c = 0; c < list_size(lista_cpus_conectadas); c++) {
+            char* id_existente = list_get(lista_cpus_conectadas, c);
+            notificar_cpu_a_stick(stick, id_existente);
+        }
+    }
+    pthread_mutex_unlock(&mutex_cpus);
+
     /* Notificar a KS que hay nueva memoria */
     if (fd_kernel_scheduler >= 0) {
         pthread_mutex_lock(&mutex_ks_write);
@@ -1355,6 +1335,21 @@ void* atender_cliente(void* arg) {
             break;
         case MODULO_CPU:
             log_info(logger, "## CPU %s Conectada", identificador);
+            // ── NUEVO: Guardamos ID y avisamos a todos los Sticks vivos ──
+            pthread_mutex_lock(&mutex_cpus);
+            if (lista_cpus_conectadas == NULL) lista_cpus_conectadas = list_create();
+            char* id_guardado = strdup(identificador);
+            list_add(lista_cpus_conectadas, id_guardado);
+            pthread_mutex_unlock(&mutex_cpus);
+
+            pthread_mutex_lock(&mutex_memoria);
+            for (int s = 0; s < list_size(lista_sticks); s++) {
+                t_memory_stick_info* stick_activo = list_get(lista_sticks, s);
+                notificar_cpu_a_stick(stick_activo, identificador);
+            }
+            pthread_mutex_unlock(&mutex_memoria);
+
+
             atender_cpu(client_fd);
             break;
         case MODULO_MEMORY_STICK:
