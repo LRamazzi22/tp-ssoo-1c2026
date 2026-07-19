@@ -10,6 +10,7 @@
 #include "ciclo_cpu.h"
 #include "contexto.h"
 #include "syscalls.h"
+#include "conexiones.h"
 #include "main.h"
 
 t_log* logger;
@@ -83,6 +84,16 @@ int main(int argc, char* argv[]) {
 
     cpu_cliente_kernel_memory = fd_kernel_memory;
     log_info(logger, "## Conectado a Kernel Memory");
+
+    // Pedir a Kernel Memory el mapa de Memory Sticks y conectarse directo a ellos
+    if (cpu_conectar_sticks(id) != 0) {
+        log_error(logger, "No se pudo conectar a los Memory Sticks");
+        liberar_conexion(fd_kernel_scheduler);
+        liberar_conexion(fd_kernel_memory);
+        config_destroy(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
 
     while (1) {
         int cod_op = recibir_operacion(cpu_cliente_kernel_scheduler);

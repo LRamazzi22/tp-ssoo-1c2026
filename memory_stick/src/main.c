@@ -165,6 +165,8 @@ int main(int argc, char* argv[]) {
     memset(memoria, 0, tamanio);
     log_info(logger, "Memoria reservada: %d bytes", tamanio);
 
+    char* puerto_escucha_cfg = config_get_string_value(config, "PUERTO_ESCUCHA");
+
     // Conectar a Kernel Memory
     char* ip_km = config_get_string_value(config, "IP_KERNEL_MEMORY");
     char* puerto_km = config_get_string_value(config, "PUERTO_KERNEL_MEMORY");
@@ -178,7 +180,13 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-    if (enviar_handshake(fd_kernel_memory, MODULO_MEMORY_STICK, tamanio_str) == -1) {
+    // Identificador para KM: "tamanio;puerto_escucha".
+    // KM usa el tamaño para el mapa global de memoria y el puerto para que las
+    // CPUs puedan conectarse directamente a este Memory Stick.
+    char handshake_id[64];
+    snprintf(handshake_id, sizeof(handshake_id), "%s;%s", tamanio_str, puerto_escucha_cfg);
+
+    if (enviar_handshake(fd_kernel_memory, MODULO_MEMORY_STICK, handshake_id) == -1) {
         log_error(logger, "Error en handshake con Kernel Memory");
         liberar_conexion(fd_kernel_memory);
         free(memoria);

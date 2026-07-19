@@ -3,6 +3,8 @@
 #include <string.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <unistd.h>
 #include <poll.h>
 #include <commons/log.h>
@@ -27,6 +29,8 @@ typedef struct {
     int fd;
     uint32_t tamanio;
     uint32_t base_global;
+    char ip[46];        /* IP donde el Memory Stick escucha CPUs */
+    char puerto[16];    /* Puerto donde el Memory Stick escucha CPUs */
     pthread_mutex_t mutex_io;
 } t_memory_stick_info;
 
@@ -307,40 +311,6 @@ static int escribir_en_stick(uint32_t dir_fisica, uint32_t tamanio, const void* 
     }
     return 0;
 }
-
-/* Public stick read: acquires mutex and routes by physical address 
-static int leer_de_stick(uint32_t dir_fisica, uint32_t tamanio, void* out) {
-    pthread_mutex_lock(&mutex_memoria);
-    t_memory_stick_info* stick = buscar_stick(dir_fisica);
-    if (!stick) {
-        pthread_mutex_unlock(&mutex_memoria);
-        log_error(logger, "LEER: sin stick para dir_fisica %u", dir_fisica);
-        return -1;
-    }
-    uint32_t dir_local = dir_fisica - stick->base_global;
-    pthread_mutex_lock(&stick->mutex_io);
-    pthread_mutex_unlock(&mutex_memoria);
-    int r = stick_leer_raw(stick, dir_local, tamanio, out);
-    pthread_mutex_unlock(&stick->mutex_io);
-    return r;
-}
-
-/* Public stick write 
-static int escribir_en_stick(uint32_t dir_fisica, uint32_t tamanio, const void* datos) {
-    pthread_mutex_lock(&mutex_memoria);
-    t_memory_stick_info* stick = buscar_stick(dir_fisica);
-    if (!stick) {
-        pthread_mutex_unlock(&mutex_memoria);
-        log_error(logger, "ESCRIBIR: sin stick para dir_fisica %u", dir_fisica);
-        return -1;
-    }
-    uint32_t dir_local = dir_fisica - stick->base_global;
-    pthread_mutex_lock(&stick->mutex_io);
-    pthread_mutex_unlock(&mutex_memoria);
-    int r = stick_escribir_raw(stick, dir_local, tamanio, datos);
-    pthread_mutex_unlock(&stick->mutex_io);
-    return r;
-}/*
 
 /* ── Auxiliares: I/O de usuario por dirección lógica ─────────────────
    STDIN/STDOUT llegan desde el KS con dirección LÓGICA. La traducción a
@@ -815,55 +785,35 @@ void atender_cpu(int client_fd) {
             break;
         }
 
-        case LEER_MEMORIA: {
+        /* NOTA: LEER_MEMORIA/ESCRIBIR_MEMORIA físicos ya NO los maneja la CPU
+           contra KM: desde la conexión directa CPU→Memory Stick, la CPU rutea
+           MOV_IN/MOV_OUT/COPY_MEM directo a los sticks. Los accesos de usuario
+           (STDIN/STDOUT) los maneja atender_ks() con traducción lógica→física. */
+
+        case INFO_MEMORIA: {
+            /* La CPU pide el mapa global de Memory Sticks para conectarse
+               directamente a ellos. Respondemos, por cada stick registrado:
+               base_global, tamanio, ip, puerto. */
             int tam = 0;
             void* buf = recibir_buffer(&tam, client_fd);
-            if (!buf) break;
-            int desp = 0;
-            int t0; memcpy(&t0, buf+desp, sizeof(int)); desp += sizeof(int);
-            uint32_t pid; memcpy(&pid, buf+desp, t0); desp += t0;
-            int t1; memcpy(&t1, buf+desp, sizeof(int)); desp += sizeof(int);
-            uint32_t dir_fisica; memcpy(&dir_fisica, buf+desp, t1); desp += t1;
-            int t2; memcpy(&t2, buf+desp, sizeof(int)); desp += sizeof(int);
-            uint32_t tamanio; memcpy(&tamanio, buf+desp, t2);
             free(buf);
 
-            log_info(logger, "## PID: %u - Leer Memoria - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
+            pthread_mutex_lock(&mutex_memoria);
+            int cant = list_size(lista_sticks);
+            t_paquete* resp = crear_paquete(INFO_MEMORIA);
+            agregar_int_a_paquete(resp, cant);
+            for (int i = 0; i < cant; i++) {
+                t_memory_stick_info* s = list_get(lista_sticks, i);
+                agregar_int_a_paquete(resp, (int)s->base_global);
+                agregar_int_a_paquete(resp, (int)s->tamanio);
+                agregar_string_a_paquete(resp, s->ip);
+                agregar_string_a_paquete(resp, s->puerto);
+            }
+            pthread_mutex_unlock(&mutex_memoria);
 
-            void* datos = malloc(tamanio);
-            memset(datos, 0, tamanio);
-            leer_de_stick(dir_fisica, tamanio, datos);
-
-            t_paquete* resp = crear_paquete(LEER_MEMORIA);
-            agregar_a_paquete(resp, datos, tamanio);
             enviar_paquete(resp, client_fd);
             eliminar_paquete(resp);
-            free(datos);
-            break;
-        }
-
-        case ESCRIBIR_MEMORIA: {
-            int tam = 0;
-            void* buf = recibir_buffer(&tam, client_fd);
-            if (!buf) break;
-            int desp = 0;
-            int t0; memcpy(&t0, buf+desp, sizeof(int)); desp += sizeof(int);
-            uint32_t pid; memcpy(&pid, buf+desp, t0); desp += t0;
-            int t1; memcpy(&t1, buf+desp, sizeof(int)); desp += sizeof(int);
-            uint32_t dir_fisica; memcpy(&dir_fisica, buf+desp, t1); desp += t1;
-            int t2; memcpy(&t2, buf+desp, sizeof(int)); desp += sizeof(int);
-            uint32_t tamanio; memcpy(&tamanio, buf+desp, t2); desp += t2;
-            int t3; memcpy(&t3, buf+desp, sizeof(int)); desp += sizeof(int);
-            void* datos = buf + desp;
-
-            log_info(logger, "## PID: %u - Escribir Memoria - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
-            escribir_en_stick(dir_fisica, tamanio, datos);
-            free(buf);
-
-            t_paquete* resp = crear_paquete(ESCRIBIR_MEMORIA);
-            agregar_a_paquete(resp, &pid, sizeof(uint32_t));
-            enviar_paquete(resp, client_fd);
-            eliminar_paquete(resp);
+            log_info(logger, "## Mapa de %d Memory Stick(s) enviado a la CPU", cant);
             break;
         }
 
@@ -1222,6 +1172,7 @@ static void atender_ks(int client_fd) {
 /* ── Handler: Memory Stick ──────────────────────────────────────── */
 
 static void atender_memory_stick(int client_fd, const char* identificador) {
+    /* Identificador esperado: "tamanio;puerto_escucha". */
     uint32_t tamanio_stick = (uint32_t)atoi(identificador);
     if (tamanio_stick == 0) {
         log_error(logger, "Memory Stick con tamaño inválido: %s", identificador);
@@ -1232,6 +1183,22 @@ static void atender_memory_stick(int client_fd, const char* identificador) {
     stick->fd      = client_fd;
     stick->tamanio = tamanio_stick;
     pthread_mutex_init(&stick->mutex_io, NULL);
+
+    /* Puerto de escucha del stick (para que las CPUs se conecten directo). */
+    stick->puerto[0] = '\0';
+    const char* sep = strchr(identificador, ';');
+    if (sep != NULL) {
+        strncpy(stick->puerto, sep + 1, sizeof(stick->puerto) - 1);
+        stick->puerto[sizeof(stick->puerto) - 1] = '\0';
+    }
+
+    /* IP del stick tomada de la conexión entrante (getpeername). */
+    strcpy(stick->ip, "127.0.0.1");
+    struct sockaddr_in peer;
+    socklen_t peer_len = sizeof(peer);
+    if (getpeername(client_fd, (struct sockaddr*)&peer, &peer_len) == 0) {
+        inet_ntop(AF_INET, &peer.sin_addr, stick->ip, sizeof(stick->ip));
+    }
 
     pthread_mutex_lock(&mutex_memoria);
     /* Base global = suma de todos los sticks existentes */
@@ -1358,7 +1325,7 @@ void* atender_cliente(void* arg) {
             atender_cpu(client_fd);
             break;
         case MODULO_MEMORY_STICK:
-            log_info(logger, "## Memory Stick de %s bytes Conectada", identificador);
+            log_info(logger, "## Memory Stick de %d bytes Conectada", atoi(identificador));
             atender_memory_stick(client_fd, identificador);
             break;
         case MODULO_SWAP:
