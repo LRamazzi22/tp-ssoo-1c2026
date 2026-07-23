@@ -1294,11 +1294,7 @@ static void atender_memory_stick(int client_fd, const char* identificador) {
     }
     stick->base_global = base;
 
-    /* Agregar un hueco grande para todo el stick */
-    t_hueco* h = malloc(sizeof(t_hueco));
-    h->base    = base;
-    h->tamanio = tamanio_stick;
-    list_add(lista_huecos, h);
+    liberar_hueco(base, tamanio_stick);
 
     list_add(lista_sticks, stick);
     pthread_mutex_unlock(&mutex_memoria);
