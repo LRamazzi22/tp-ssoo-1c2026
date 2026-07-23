@@ -149,8 +149,8 @@ void mutex_unlock(const char* nombre, t_pcb* requester) {
 			encolar_ready(siguiente);
 		}
 	} else {
+		/* El log de "Libera el Mutex" ya se emitió más arriba, para las dos ramas. */
 		mutex->propietario = NULL;
-		log_info(logger, "## (%u) Libera el Mutex %s", requester->pid, nombre);
 		pthread_mutex_unlock(&mutex->lock);
 		pthread_mutex_unlock(&lista_mutex_lock);
 	}

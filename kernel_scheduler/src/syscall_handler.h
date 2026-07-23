@@ -6,7 +6,8 @@
 typedef enum {
     SYSCALL_RESULTADO_BLOQUEAR,
     SYSCALL_RESULTADO_FINALIZAR,
-    SYSCALL_RESULTADO_CONTINUAR
+    SYSCALL_RESULTADO_CONTINUAR,
+    SYSCALL_RESULTADO_VOLVER_A_CPU
 } t_resultado_syscall;
 
 t_resultado_syscall syscall_handler_procesar(uint32_t pid,

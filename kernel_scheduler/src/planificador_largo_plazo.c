@@ -6,6 +6,8 @@
 #include <pthread.h>
 #include <sys/socket.h>
 #include <semaphore.h>
+#include <poll.h>
+#include <errno.h>
 
 #include <commons/collections/list.h>
 #include <commons/log.h>
@@ -28,6 +30,10 @@ static pthread_mutex_t mutex_new = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_ready = PTHREAD_MUTEX_INITIALIZER;
 sem_t sem_ready;
 
+/* Se postea por cada Proceso que entra a NEW, para que el pasaje NEW → READY
+   sea inmediato en vez de depender de un sondeo con sleep(). */
+static sem_t sem_new;
+
 static pthread_mutex_t mutex_bsod = PTHREAD_MUTEX_INITIALIZER;
 static bool bsod_flag = false;
 
@@ -36,6 +42,7 @@ void iniciar_planificacion_largo_plazo() {
     cola_ready = list_create();
 
     sem_init(&sem_ready, 0, 0);
+    sem_init(&sem_new, 0, 0);
     gestor_procesos_inicializar();
 
     pthread_t hilo_new_to_ready;
@@ -47,24 +54,26 @@ void iniciar_planificacion_largo_plazo() {
     pthread_detach(hilo_km);
 }
 
+/* Los Procesos inician sin memoria asignada, así que el pasaje NEW → READY no
+   tiene ninguna limitación: apenas entra uno a NEW lo movemos a READY. */
 void* planificador_new_to_ready(void* _unused) {
     (void)_unused;
-    pthread_mutex_lock(&mutex_bsod);
-    bool bsod = bsod_flag;
-    pthread_mutex_unlock(&mutex_bsod);
-    while (!bsod) {
-        pthread_mutex_lock(&mutex_new);
-        while (!list_is_empty(cola_new)) {
-            t_pcb* pcb = list_remove(cola_new, 0);
-            if (pcb) {
-                encolar_ready(pcb);
-            }
-        }
-        pthread_mutex_unlock(&mutex_new);
-        sleep(1);
+
+    while (1) {
+        sem_wait(&sem_new);
+
         pthread_mutex_lock(&mutex_bsod);
-        bsod = bsod_flag;
+        bool bsod = bsod_flag;
         pthread_mutex_unlock(&mutex_bsod);
+        if (bsod) break;
+
+        pthread_mutex_lock(&mutex_new);
+        t_pcb* pcb = list_is_empty(cola_new) ? NULL : list_remove(cola_new, 0);
+        pthread_mutex_unlock(&mutex_new);
+
+        if (pcb != NULL) {
+            encolar_ready(pcb);
+        }
     }
     return NULL;
 }
@@ -79,38 +88,104 @@ static void finalizar_proceso(t_pcb* pcb, const char* motivo) {
     mediano_plazo_unlock_estados();
 }
 
+/* Blue Screen of Death: se finalizan TODOS los Procesos del sistema, sin
+   importar en qué estado estén (NEW, READY, EXEC, BLOCK, SUSP. BLOCK y
+   SUSP. READY), y después el Kernel Scheduler termina con motivo BSOD. */
 void finalizar_todos_los_procesos() {
     log_error(logger, "BSOD: finalizando todos los procesos por corrupción de memoria");
 
+    pthread_mutex_lock(&mutex_bsod);
+    bsod_flag = true;
+    pthread_mutex_unlock(&mutex_bsod);
+
+    /* Vaciar las colas primero, para que ningún planificador tome un PCB que
+       estamos por liberar. */
     pthread_mutex_lock(&mutex_new);
-    while (!list_is_empty(cola_new)) {
-        t_pcb* pcb = list_remove(cola_new, 0);
-        finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
-    }
+    while (!list_is_empty(cola_new)) list_remove(cola_new, 0);
     pthread_mutex_unlock(&mutex_new);
 
     pthread_mutex_lock(&mutex_ready);
-    while (!list_is_empty(cola_ready)) {
-        t_pcb* pcb = list_remove(cola_ready, 0);
-        finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
-    }
+    while (!list_is_empty(cola_ready)) list_remove(cola_ready, 0);
     pthread_mutex_unlock(&mutex_ready);
 
     t_list* suspendidos = mediano_plazo_extraer_suspendidos();
-    while (!list_is_empty(suspendidos)) {
-        t_pcb* pcb = list_remove(suspendidos, 0);
-        finalizar_proceso(pcb, "CORRUPCIÓN DE MEMORIA");
-    }
     list_destroy(suspendidos);
+
+    /* Ahora sí: finalizar todos los Procesos vivos del sistema. Recorremos el
+       registro global y no las colas, porque los que están en EXEC, BLOCK o
+       SUSP. BLOCK no pertenecen a ninguna de ellas. */
+    t_list* todos = gestor_procesos_listar();
+    for (int i = 0; i < list_size(todos); i++) {
+        finalizar_proceso(list_get(todos, i), "BSOD");
+    }
+    list_destroy(todos);
 }
 
-/* El KM listener ya no lee del socket de KM directamente.
-   Toda la comunicación con KM es sincrónica bajo mutex_km_write.
-   BSOD se detecta durante las operaciones sincrónicas. */
 void* planificador_kernel_memory_listener(void* _unused) {
     (void)_unused;
-    /* Hilo inactivo - la comunicación con KM es sincrónica */
-    pause();
+
+    while (1) {
+        struct pollfd espera = { .fd = fd_kernel_memory, .events = POLLIN, .revents = 0 };
+        int r = poll(&espera, 1, -1);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            log_error(logger, "Listener de Kernel Memory: poll falló (%s)", strerror(errno));
+            break;
+        }
+        if (espera.revents & (POLLHUP | POLLERR | POLLNVAL)) {
+            log_error(logger, "Se perdió la conexión con Kernel Memory");
+            break;
+        }
+        if (!(espera.revents & POLLIN)) continue;
+
+        bool procesado = false;
+        pthread_mutex_lock(&mutex_km_write);
+
+        struct pollfd chequeo = { .fd = fd_kernel_memory, .events = POLLIN, .revents = 0 };
+        if (poll(&chequeo, 1, 0) > 0 && (chequeo.revents & POLLIN)) {
+            procesado = true;
+            int cod = recibir_operacion(fd_kernel_memory);
+
+            if (cod == NUEVA_MEMORIA_DISPONIBLE) {
+                int tam = 0;
+                void* buf = recibir_buffer(&tam, fd_kernel_memory);
+                free(buf);
+                pthread_mutex_unlock(&mutex_km_write);
+                log_info(logger, "## Kernel Memory notificó nueva memoria disponible");
+                /* Se agregó un Memory Stick: reintentar des-suspensiones. */
+                mediano_plazo_notificar_memoria_disponible();
+                continue;
+            }
+
+            if (cod == MEMORIA_CORRUPTA) {
+                int tam = 0;
+                void* buf = recibir_buffer(&tam, fd_kernel_memory);
+                free(buf);
+                pthread_mutex_unlock(&mutex_km_write);
+                log_error(logger, "BSOD: Kernel Memory reportó corrupción de memoria");
+                finalizar_todos_los_procesos();
+                log_error(logger, "Kernel Scheduler finalizado con motivo de Blue Screen of Death (BSOD)");
+                _exit(EXIT_FAILURE);
+            }
+
+            if (cod == -1) {
+                pthread_mutex_unlock(&mutex_km_write);
+                log_error(logger, "Se perdió la conexión con Kernel Memory");
+                break;
+            }
+
+            log_warning(logger, "Listener de Kernel Memory: mensaje asincrónico inesperado (%d)", cod);
+            int tam = 0;
+            void* buf = recibir_buffer(&tam, fd_kernel_memory);
+            free(buf);
+        }
+
+        pthread_mutex_unlock(&mutex_km_write);
+
+        /* Si no leímos nada es porque los datos eran para una operación
+           sincrónica: cedemos un instante para no girar en vacío. */
+        if (!procesado) usleep(5000);
+    }
     return NULL;
 }
 
@@ -135,6 +210,7 @@ uint32_t crear_proceso_nuevo(char* path_instrucciones, uint32_t prioridad) {
     pthread_mutex_lock(&mutex_new);
     list_add(cola_new, nuevo_pcb);
     pthread_mutex_unlock(&mutex_new);
+    sem_post(&sem_new);
 
     return pid;
 }

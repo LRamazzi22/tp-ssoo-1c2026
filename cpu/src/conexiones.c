@@ -80,11 +80,27 @@ int check_interrupt(void) {
         return 0;
     }
 
+    /* El Kernel Scheduler manda [int tam_buffer][int tam_campo][int pid]. */
+    uint32_t pid_interrumpido = 0;
+    bool tiene_pid = false;
+
     int tamanio = 0;
     if (recv(cpu_cliente_kernel_scheduler, &tamanio, sizeof(int), MSG_WAITALL) > 0 && tamanio > 0) {
-        void* descarte = malloc(tamanio);
-        recv(cpu_cliente_kernel_scheduler, descarte, tamanio, MSG_WAITALL);
-        free(descarte);
+        void* payload = malloc(tamanio);
+        if (recv(cpu_cliente_kernel_scheduler, payload, tamanio, MSG_WAITALL) == tamanio &&
+            tamanio >= (int)(2 * sizeof(int))) {
+            int valor = 0;
+            memcpy(&valor, (char*)payload + sizeof(int), sizeof(int));
+            pid_interrumpido = (uint32_t)valor;
+            tiene_pid = true;
+        }
+        free(payload);
+    }
+
+    if (tiene_pid && pid_interrumpido != pid_en_ejecucion) {
+        log_debug(logger, "Interrupción descartada: era para el PID %u y se está ejecutando el %u",
+                  pid_interrumpido, pid_en_ejecucion);
+        return 0;
     }
 
     log_info(logger, "## Interrupción recibida");

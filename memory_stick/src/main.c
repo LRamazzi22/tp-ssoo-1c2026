@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdbool.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <commons/log.h>
@@ -13,6 +14,18 @@ t_log* logger;
 void* memoria;
 int tamanio;
 int retardo_memoria;
+
+/* Valida que la operación caiga entera dentro de la memoria reservada con
+   malloc(). Sin este chequeo, un error de cálculo de direcciones aguas arriba
+   (Kernel Memory o CPU) corrompía el heap en silencio en vez de dar error. */
+static bool direccion_valida(uint32_t dir_fisica, uint32_t tam, const char* operacion) {
+    if (dir_fisica > (uint32_t)tamanio || tam > (uint32_t)tamanio - dir_fisica) {
+        log_error(logger, "%s fuera de rango: dir. física %u + %u bytes supera el tamaño del Memory Stick (%d)",
+                  operacion, dir_fisica, tam, tamanio);
+        return false;
+    }
+    return true;
+}
 
 
 
@@ -35,11 +48,15 @@ void procesar_peticiones_kernel_memory(int client_fd){
             uint32_t tamanio = *ptr_tamanio;
 
             // 2. Simulamos el retardo de hardware
-            usleep(retardo_memoria * 1000); 
+            usleep(retardo_memoria * 1000);
 
             // 3. Extraemos la información de nuestra RAM virtual
             void* datos_leidos = malloc(tamanio);
-            memcpy(datos_leidos, memoria + dir_fisica, tamanio);
+            if (direccion_valida(dir_fisica, tamanio, "Lectura")) {
+                memcpy(datos_leidos, memoria + dir_fisica, tamanio);
+            } else {
+                memset(datos_leidos, 0, tamanio);
+            }
 
             // 4. Log Obligatorio
             // Nota de color: El enunciado oficial v1.1 dice literalmente "Lectura: ## Lectura de <CANTIDAD ESCRITA> bytes"
@@ -71,18 +88,22 @@ void procesar_peticiones_kernel_memory(int client_fd){
             usleep(retardo_memoria * 1000);
 
             // 3. Escribimos en el chip virtual
-            memcpy(memoria + dir_fisica, datos_a_escribir, tamanio);
+            if (direccion_valida(dir_fisica, tamanio, "Escritura")) {
+                memcpy(memoria + dir_fisica, datos_a_escribir, tamanio);
+            }
 
             // 4. Log obligatorio
             log_info(logger, "## Escritura de %u bytes", tamanio);
 
-            // --- TEST ---
-            char* texto_prueba = malloc(tamanio + 1);
-            memcpy(texto_prueba, memoria + dir_fisica, tamanio);
-            texto_prueba[tamanio] = '\0';
-            log_debug(logger, "[TEST] En la dir física %u se escribió exitosamente: %s", dir_fisica, texto_prueba);
-            free(texto_prueba);
-            
+            if (direccion_valida(dir_fisica, tamanio, "Escritura")) {
+                char* texto_prueba = malloc(tamanio + 1);
+                memcpy(texto_prueba, memoria + dir_fisica, tamanio);
+                texto_prueba[tamanio] = '\0';
+                log_debug(logger, "En la dir física %u se escribieron %u bytes: %s", dir_fisica, tamanio, texto_prueba);
+                free(texto_prueba);
+            }
+
+
             list_destroy_and_destroy_elements(paquete, free);
 
             // 5. Devolvemos la confirmación ¡AHORA CON UN DATO ADENTRO!
@@ -150,10 +171,17 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-    logger = log_create("memory_stick.log", "MEMORY_STICK", true,
+    /* Un archivo de log por Memory Stick: se corren varios a la vez y, con un
+       nombre fijo, todos escribían mezclado en el mismo archivo. */
+    char* puerto_log = config_get_string_value(config, "PUERTO_ESCUCHA");
+    char log_file[64];
+    snprintf(log_file, sizeof(log_file), "memory_stick_%s.log",
+             puerto_log ? puerto_log : tamanio_str);
+
+    logger = log_create(log_file, "MEMORY_STICK", true,
                          log_level_from_string(config_get_string_value(config, "LOG_LEVEL")));
 
-    retardo_memoria = config_get_int_value(config, "MEMORY_DELAY"); 
+    retardo_memoria = config_get_int_value(config, "MEMORY_DELAY");
     // Reservar memoria con malloc
     memoria = malloc(tamanio);
     if (memoria == NULL) {

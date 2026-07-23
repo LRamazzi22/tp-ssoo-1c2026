@@ -119,7 +119,7 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
 
     if (strcmp(nombre, "MUTEX_CREATE") == 0) {
         mutex_create(parametro1 ? parametro1 : "MUTEX_SIN_NOMBRE");
-        return SYSCALL_RESULTADO_CONTINUAR;
+        return SYSCALL_RESULTADO_VOLVER_A_CPU;
     }
 
     if (strcmp(nombre, "MUTEX_LOCK") == 0) {
@@ -131,7 +131,7 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
 
     if (strcmp(nombre, "MUTEX_UNLOCK") == 0) {
         mutex_unlock(parametro1 ? parametro1 : "", pcb);
-        return SYSCALL_RESULTADO_CONTINUAR;
+        return SYSCALL_RESULTADO_VOLVER_A_CPU;
     }
 
     if (strcmp(nombre, "INIT_PROC") == 0) {
@@ -232,8 +232,8 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
 
         pthread_mutex_unlock(&mutex_km_write);
 
-        /* El proceso vuelve a READY (la operación ya terminó) */
-        return SYSCALL_RESULTADO_CONTINUAR;
+        /* Consigna: las syscalls de memoria vuelven a la CPU que las llamó. */
+        return SYSCALL_RESULTADO_VOLVER_A_CPU;
     }
 
     if (strcmp(nombre, "MEM_FREE") == 0) {
@@ -249,7 +249,9 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
 
         /* Se liberó memoria: puede haber lugar para des-suspender Procesos. */
         mediano_plazo_notificar_memoria_disponible();
-        return SYSCALL_RESULTADO_CONTINUAR;
+
+        /* las syscalls de memoria vuelven a la CPU que las llamó. */
+        return SYSCALL_RESULTADO_VOLVER_A_CPU;
     }
 
     if (strcmp(nombre, "EXIT") == 0) {

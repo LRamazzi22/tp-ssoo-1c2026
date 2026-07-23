@@ -85,7 +85,11 @@ static void lanzar_quantum(uint32_t pid) {
 
 /* ── Selección de Proceso según algoritmo ─────────────────────────── */
 /* CMN: recorre las colas de prioridad 0 (más prioritaria) a N-1 y saca el
-   primer Proceso de la primera cola no vacía (FIFO/RR dentro de la cola). */
+   primer Proceso de la primera cola no vacía (FIFO/RR dentro de la cola).
+   Los Procesos con una prioridad fuera del rango configurado NO se planifican:
+   la consigna define una cola por nivel de prioridad y aclara que "no se
+   deberán planificar Procesos que tengan un nivel de prioridad fuera del rango
+   definido dentro del archivo de configuración". */
 t_pcb* algoritmo_colas_multinivel() {
     if (list_is_empty(cola_ready)) return NULL;
 
@@ -97,8 +101,14 @@ t_pcb* algoritmo_colas_multinivel() {
             }
         }
     }
-    /* Ningún Proceso con prioridad válida (0..colas_cmn-1): tomamos el primero */
-    return list_remove(cola_ready, 0);
+
+    for (int i = 0; i < list_size(cola_ready); i++) {
+        t_pcb* cand = list_get(cola_ready, i);
+        if (cand != NULL)
+            log_warning(logger, "## (%u) No se planifica: prioridad %u fuera del rango de colas (0..%d)",
+                        cand->pid, cand->prioridad_actual, colas_cmn - 1);
+    }
+    return NULL;
 }
 
 t_pcb* algoritmo_fifo() {
@@ -155,6 +165,34 @@ void evaluar_desalojo_por_prioridad(t_pcb* recien_llegado) {
 void notificar_cambio_prioridad(t_pcb* pcb) {
     if (pcb == NULL || pcb->estado != READY) return;
     evaluar_desalojo_por_prioridad(pcb);
+}
+
+/* Retorno de syscall a la misma CPU */
+bool despachar_en_cpu(t_cpu* cpu, t_pcb* pcb) {
+    if (cpu == NULL || pcb == NULL) return false;
+
+    /* Si hay una compactación en curso no se despacha nada hasta que termine. */
+    pthread_mutex_lock(&mutex_planificacion);
+
+    if (!gestor_cpus_reasignar(cpu, pcb)) {
+        pthread_mutex_unlock(&mutex_planificacion);
+        return false;
+    }
+
+    t_paquete* paquete_cpu = crear_paquete(EJECUTAR_PROCESO);
+    agregar_int_a_paquete(paquete_cpu, (int)pcb->pid);
+    enviar_paquete(paquete_cpu, cpu->socket);
+    eliminar_paquete(paquete_cpu);
+
+    log_info(logger, "## (%u) Finalizó la syscall y vuelve a ejecutar en la CPU %s",
+             pcb->pid, cpu->id);
+
+    if (proceso_usa_quantum(pcb)) {
+        lanzar_quantum(pcb->pid);
+    }
+
+    pthread_mutex_unlock(&mutex_planificacion);
+    return true;
 }
 
 /* ── Hilo planificador de corto plazo ─────────────────────────────── */

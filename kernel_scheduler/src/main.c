@@ -129,6 +129,8 @@ void* atender_cliente(void* arg) {
                     /* Proceso que esta CPU tenía en ejecución. */
                     t_pcb* pcb_ejec = cpu->pcb_ejecutando;
 
+                    gestor_cpus_marcar_devuelto(cpu);
+
                     log_debug(logger, "## PID: %u devuelto por CPU %s - Motivo: %d", pid, identificador, motivo);
 
                     if (motivo == EXIT) {
@@ -182,6 +184,14 @@ void* atender_cliente(void* arg) {
                                 // El proceso sigue ejecutando, vuelve a READY
                                 encolar_ready(pcb_ejec);
                                 gestor_cpus_liberar(cpu);
+                                break;
+                            case SYSCALL_RESULTADO_VOLVER_A_CPU:
+                                if (!despachar_en_cpu(cpu, pcb_ejec)) {
+                                    log_warning(logger, "## (%u) La CPU %s ya no está disponible, vuelve a READY",
+                                                pid, identificador);
+                                    encolar_ready(pcb_ejec);
+                                    gestor_cpus_liberar(cpu);
+                                }
                                 break;
                             case SYSCALL_RESULTADO_BLOQUEAR:
                                 // El proceso fue bloqueado por la syscall

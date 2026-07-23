@@ -269,9 +269,17 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
 
         // Si era STDIN, leemos el paquete Y SE LO MANDAMOS A KM
         if (strcmp(tipo, "STDIN") == 0) {
+            /* La IO manda [int cantidad][cantidad bytes], con el relleno de '\0'
+               incluido. Copiamos por tamaño y no con strdup: el contenido puede
+               tener '\0' en el medio y necesitamos los tamanio_guardado bytes
+               completos para escribirlos en memoria. */
             t_list* paquete = recibir_paquete(socket_fd);
-            if (paquete != NULL && list_size(paquete) > 0) {
-                texto_leido = strdup((char*)list_get(paquete, 0));
+            if (paquete != NULL && list_size(paquete) >= 2) {
+                uint32_t cantidad = *(uint32_t*)list_get(paquete, 0);
+                if (cantidad > tamanio_guardado) cantidad = tamanio_guardado;
+
+                texto_leido = calloc(tamanio_guardado > 0 ? tamanio_guardado : 1, 1);
+                memcpy(texto_leido, list_get(paquete, 1), cantidad);
                 list_destroy_and_destroy_elements(paquete, free);
 
                 // Mandamos a escribir a la memoria y esperamos confirmación
@@ -292,11 +300,16 @@ void io_manager_atender_respuestas(char* tipo, int socket_fd) {
                     free(buf_resp);
                 }
                 pthread_mutex_unlock(&mutex_km_write);
+            } else {
+                log_error(logger, "## (%u) Respuesta de STDIN inválida, se desbloquea igual", pid_finalizado);
+                if (paquete) list_destroy_and_destroy_elements(paquete, free);
+            }
 
-                t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
-                if (pcb != NULL) {
-                    finalizar_bloqueo_io(pcb, pid_finalizado);
-                }
+            /* Se desbloquea SIEMPRE, aunque la respuesta haya venido mal: si no,
+               el Proceso quedaría bloqueado para siempre. */
+            t_pcb* pcb = buscar_pcb_por_pid(pid_finalizado);
+            if (pcb != NULL) {
+                finalizar_bloqueo_io(pcb, pid_finalizado);
             }
         } else {
             // SÓLO STDOUT y SLEEP pasan a READY inmediatamente acá

@@ -434,6 +434,55 @@ static int swap_leer_bloque(uint32_t num_bloque, void* out) {
     return r;
 }
 
+static int io_usuario_swap(t_proceso* proc, uint32_t dir_logica, uint32_t tamanio,
+                           void* datos, bool escribir) {
+    if (swap_block_size == 0) return -1;
+
+    int seg_max = config_get_int_value(config_global, "SEGMENT_MAX_SIZE");
+    uint32_t seg_id = dir_logica / seg_max;
+    uint32_t offset = dir_logica % seg_max;
+
+    t_segmento_swap* sw = NULL;
+    for (int i = 0; i < list_size(proc->segmentos_en_swap); i++) {
+        t_segmento_swap* s = list_get(proc->segmentos_en_swap, i);
+        if (s->id == seg_id) { sw = s; break; }
+    }
+    if (!sw || offset + tamanio > sw->limite) return -1;
+
+    void* bloque = malloc(swap_block_size);
+    uint32_t restante = tamanio, desp = 0;
+
+    while (restante > 0) {
+        uint32_t idx        = (offset + desp) / swap_block_size;
+        uint32_t off_bloque = (offset + desp) % swap_block_size;
+        uint32_t chunk      = swap_block_size - off_bloque;
+        if (chunk > restante) chunk = restante;
+
+        if (idx >= (uint32_t)list_size(sw->bloques)) { free(bloque); return -1; }
+        uint32_t num = *(uint32_t*)list_get(sw->bloques, idx);
+
+        /* Leemos el bloque completo siempre: para escribir hacemos
+           lectura-modificación-escritura y así no pisamos el resto del bloque. */
+        if (swap_leer_bloque(num, bloque) != 0) { free(bloque); return -1; }
+
+        if (escribir) {
+            memcpy((char*)bloque + off_bloque, (char*)datos + desp, chunk);
+            if (swap_escribir_bloque(num, bloque, swap_block_size) != 0) {
+                free(bloque);
+                return -1;
+            }
+        } else {
+            memcpy((char*)datos + desp, (char*)bloque + off_bloque, chunk);
+        }
+
+        desp     += chunk;
+        restante -= chunk;
+    }
+
+    free(bloque);
+    return 0;
+}
+
 static void destruir_segmento_swap(void* elem) {
     t_segmento_swap* s = elem;
     if (!s) return;
@@ -891,6 +940,25 @@ static void atender_ks(int client_fd) {
 
             log_info(logger, "## PID: %u - Crear Segmento - ID: %u - Tamaño: %u", pid, seg_id, tamanio);
 
+            /* Un segmento no puede superar SEGMENT_MAX_SIZE: el direccionamiento
+               lógico es [nro de segmento | desplazamiento] con
+               nro_segmento = dir_logica / SEGMENT_MAX_SIZE, así que un segmento
+               más grande se solaparía con el siguiente número de segmento. */
+            uint32_t seg_max = (uint32_t)config_get_int_value(config_global, "SEGMENT_MAX_SIZE");
+            if (tamanio > seg_max) {
+                log_error(logger, "## PID: %u - Segmento %u rechazado: %u bytes supera SEGMENT_MAX_SIZE (%u)",
+                          pid, seg_id, tamanio, seg_max);
+
+                pthread_mutex_lock(&mutex_ks_write);
+                t_paquete* rechazo = crear_paquete(RESULTADO_CREAR_SEGMENTO);
+                agregar_a_paquete(rechazo, &pid, sizeof(uint32_t));
+                agregar_int_a_paquete(rechazo, 0);
+                enviar_paquete(rechazo, client_fd);
+                eliminar_paquete(rechazo);
+                pthread_mutex_unlock(&mutex_ks_write);
+                break;
+            }
+
             pthread_mutex_lock(&mutex_memoria);
             uint32_t base = asignar_hueco(tamanio);
             pthread_mutex_unlock(&mutex_memoria);
@@ -1099,8 +1167,17 @@ static void atender_ks(int client_fd) {
             // partida por stick, todo bajo mutex_lista_procesos para que el
             // segmento no se mueva entre traducir y escribir.
             pthread_mutex_lock(&mutex_lista_procesos);
+            t_proceso* proc_esc = buscar_proceso(pid);
             uint32_t dir_fisica = 0;
-            if (traducir_logica_a_fisica(pid, dir_logica, tamanio, &dir_fisica) == 0) {
+            if (proc_esc != NULL && proc_esc->suspendido) {
+                /* El Proceso se suspendió mientras la IO estaba pendiente: su
+                   memoria está en SWAP, así que escribimos ahí. Cuando se
+                   des-suspenda, el dato vuelve con el segmento. */
+                if (io_usuario_swap(proc_esc, dir_logica, tamanio, datos, true) == 0)
+                    log_info(logger, "## PID: %u - Escritura en SWAP (Proceso suspendido) - Dir. Lógica: %u - Tamaño: %u", pid, dir_logica, tamanio);
+                else
+                    log_error(logger, "## PID: %u - Escritura fallida en SWAP - Dir. Lógica: %u - Tamaño: %u", pid, dir_logica, tamanio);
+            } else if (traducir_logica_a_fisica(pid, dir_logica, tamanio, &dir_fisica) == 0) {
                 log_info(logger, "## PID: %u - Escritura - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
                 io_usuario_fisica(dir_fisica, tamanio, datos, true);
             } else {
@@ -1141,8 +1218,16 @@ static void atender_ks(int client_fd) {
             // Traducción LÓGICA -> FÍSICA con la tabla vigente y lectura
             // partida por stick, bajo mutex_lista_procesos (ver escritura).
             pthread_mutex_lock(&mutex_lista_procesos);
+            t_proceso* proc_lec = buscar_proceso(pid);
             uint32_t dir_fisica = 0;
-            if (traducir_logica_a_fisica(pid, dir_logica, tamanio, &dir_fisica) == 0) {
+            if (proc_lec != NULL && proc_lec->suspendido) {
+                /* Igual que en la escritura: si el Proceso está suspendido, sus
+                   datos están en SWAP y no en los Memory Sticks. */
+                if (io_usuario_swap(proc_lec, dir_logica, tamanio, datos, false) == 0)
+                    log_info(logger, "## PID: %u - Lectura desde SWAP (Proceso suspendido) - Dir. Lógica: %u - Tamaño: %u", pid, dir_logica, tamanio);
+                else
+                    log_error(logger, "## PID: %u - Lectura fallida en SWAP - Dir. Lógica: %u - Tamaño: %u", pid, dir_logica, tamanio);
+            } else if (traducir_logica_a_fisica(pid, dir_logica, tamanio, &dir_fisica) == 0) {
                 log_info(logger, "## PID: %u - Lectura - Dir. Física: %u - Tamaño: %u", pid, dir_fisica, tamanio);
                 io_usuario_fisica(dir_fisica, tamanio, datos, false);
             } else {
