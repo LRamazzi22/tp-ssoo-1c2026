@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -596,7 +597,7 @@ static int dessuspender_proceso(uint32_t pid) {
         pthread_mutex_unlock(&mutex_memoria);
 
         if (base == UINT32_MAX && sw->limite > 0) {
-            log_error(logger, "DES-SUSPENDER: sin hueco para PID %u seg %u (%u bytes) - rollback",
+            log_debug(logger, "## PID: %u - No se des-suspende aún: seg %u (%u bytes) no entra sin compactar",
                       pid, sw->id, sw->limite);
             /* Rollback: liberar los segmentos ya recreados. */
             for (int k = 0; k < list_size(recreados); k++) {
@@ -1319,7 +1320,7 @@ static void atender_memory_stick(int client_fd, const char* identificador) {
        cierre de la conexión, sin tocar los datos. */
     struct pollfd pfd;
     pfd.fd = client_fd;
-    pfd.events = 0;
+    pfd.events = POLLRDHUP;
     while (1) {
         pfd.revents = 0;
         int r = poll(&pfd, 1, -1);
@@ -1327,7 +1328,7 @@ static void atender_memory_stick(int client_fd, const char* identificador) {
             if (errno == EINTR) continue;
             break;
         }
-        if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) break;
+        if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL | POLLRDHUP)) break;
     }
 
     /* Memory Stick desconectada = BSOD */
