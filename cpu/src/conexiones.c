@@ -66,8 +66,11 @@ int check_interrupt(void) {
     int op = 0;
     ssize_t n = recv(cpu_cliente_kernel_scheduler, &op, sizeof(int), MSG_DONTWAIT | MSG_PEEK);
 
+    if (n == 0) {
+        return -1;
+    }
     if (n != (ssize_t)sizeof(int)) {
-        return 0;
+        return 0;   // -1/EAGAIN: todavía no hay interrupción, normal
     }
 
     if (op != INTERRUPCION_QUANTUM && op != INTERRUPCION_REQUEST) {

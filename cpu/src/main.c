@@ -131,6 +131,11 @@ int main(int argc, char* argv[]) {
         while (1) {
             int resultado = cpu_ejecutar_ciclo();
 
+            if (resultado == RESULTADO_KS_CAIDO) {
+                log_info(logger, "Kernel Scheduler desconectado durante la ejecución de PID %u", pid_en_ejecucion);
+                break;
+            }
+
             if (resultado == RESULTADO_SYSCALL) {
                 break;
             }

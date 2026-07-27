@@ -115,6 +115,7 @@ typedef enum {
 #define RESULTADO_SYSCALL      2
 #define RESULTADO_INT          3
 #define RESULTADO_INT_QUANTUM  4
+#define RESULTADO_KS_CAIDO     5   /* el Kernel Scheduler cerró la conexión (BSOD/caída) durante la ejecución */
 
 typedef struct {
     uint32_t pid;

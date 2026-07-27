@@ -401,6 +401,7 @@ int cpu_ejecutar_ciclo(void) {
         int int_tipo = check_interrupt();
         if (int_tipo == 2) return RESULTADO_INT_QUANTUM;
         if (int_tipo == 1) return RESULTADO_INT;
+        if (int_tipo < 0) return RESULTADO_KS_CAIDO;   // el KS cerró: cortar el ciclo aunque el proceso no haga syscalls
     }
 
     return resultado;
