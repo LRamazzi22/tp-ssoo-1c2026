@@ -29,6 +29,7 @@ char* ejecutar_operacion_stdin(int tamaño_pedido, uint32_t pid, t_log* logger) 
 
     // Preparamos el buffer final (+1 para asegurar siempre el \0 al final)
     char* texto_final = malloc(tamaño_pedido + 1);
+    memset(texto_final,0,tamaño_pedido);
 
     // strncpy corta si sobra, y rellena con \0 si falta
     strncpy(texto_final, input_leido, tamaño_pedido);
