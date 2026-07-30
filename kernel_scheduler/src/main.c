@@ -158,6 +158,9 @@ void* atender_cliente(void* arg) {
                         pcb_destruir(pcb_ejec);
                         mediano_plazo_unlock_estados();
                         gestor_cpus_liberar(cpu);
+
+                        /* Se liberaron sus segmentos: intentar des-suspender. */
+                        mediano_plazo_notificar_memoria_disponible();
                     }
                     else if (motivo == MOTIVO_FIN_QUANTUM) {
                         log_info(logger, "## (%u) - Desalojado por fin de quantum", pid);

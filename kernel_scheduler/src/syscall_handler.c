@@ -262,6 +262,8 @@ t_resultado_syscall syscall_handler_procesar(uint32_t pid,
         eliminar_paquete(pkt);
         pthread_mutex_unlock(&mutex_km_write);
 
+        mediano_plazo_notificar_memoria_disponible();
+
         return SYSCALL_RESULTADO_FINALIZAR;
     }
 
